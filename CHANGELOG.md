@@ -4,6 +4,25 @@
 
 ### Added
 
+- Admin panel at `/admin/` (cargo feature `admin`, on by default; see
+  `docs/admin.md`): games grid with covers and gamefetch versions, a TOML
+  editor (CodeMirror) for `games/`, `defaults/`, `emulators/` and `clients/`
+  with validation, `409` on concurrent edits, and a history of the last 20
+  versions with restore; build upload straight from the browser to gamefetch
+  (signed 24 h tickets, 8 MiB chunks, resumable), publish from gamefetch's
+  import dir, GC; download tokens. Login with Argon2id accounts in
+  `<admin dir>/users.toml`, in-memory sessions (`Secure`, `HttpOnly`,
+  `SameSite=Strict`, 8 h idle), 5 logins a minute per IP, same-origin check on
+  every change, strict CSP, audit log. Off (`404`) while there is no account.
+- `stdgames-server admin add|remove|list --name` manages the panel accounts.
+- Settings `--admin-dir` (`STDG_ADMIN_DIR`), `--history-dir`
+  (`STDG_HISTORY_DIR`), `--gamefetch-url` (`STDG_GAMEFETCH_URL`),
+  `--gamefetch-admin-key` (`STDG_GAMEFETCH_ADMIN_KEY`) and `--gamefetch-ca`
+  (`STDG_GAMEFETCH_CA`). Docker: volumes `/data/admin` and
+  `/data/config-history`.
+- `config::ConfigStore::{write, delete, history, history_version}`: atomic
+  config edits that keep the previous versions.
+
 - `LICENSE`: the project is free software under the GNU GPL v3 (`GPL-3.0-only`).
 - Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
   trixie-slim runtime, non-root uid 10001, volumes `/data/resources` and

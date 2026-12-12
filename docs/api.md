@@ -1,6 +1,9 @@
 # HTTP API
 
-No route needs authentication. CORS allows any origin.
+No route below needs authentication. CORS allows any origin.
+
+`/admin/...` is not part of this API: it is the admin panel's web pages, behind
+a login, with no CORS at all. See [admin.md](admin.md).
 
 | Request | Returns |
 | --- | --- |
