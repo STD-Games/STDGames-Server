@@ -204,6 +204,7 @@ fn build_metadata(
         cdn_url(app_id, "library_600x900.jpg"),
         game_dir.join("library_600x900.jpg"),
     );
+    let header = assets.add_asset(cdn_url(app_id, "header.jpg"), game_dir.join("header.jpg"));
 
     let screenshots: Vec<usize> = media
         .screenshots
@@ -262,6 +263,7 @@ fn build_metadata(
         logo: Some(logo),
         hero: Some(hero),
         cover: Some(cover),
+        header: Some(header),
         description: text.detailed_description.clone(),
         short_description: text.short_description.clone(),
         screenshots: non_empty(screenshots),
@@ -321,9 +323,10 @@ mod tests {
         assert_eq!(meta.logo, Some(1));
         assert_eq!(meta.hero, Some(2));
         assert_eq!(meta.cover, Some(3));
-        assert_eq!(meta.screenshots, Some(vec![4, 5]));
-        assert_eq!(meta.movies, Some(vec![6]));
-        assert_eq!(meta.movies_thumbnails, Some(vec![7]));
+        assert_eq!(meta.header, Some(4));
+        assert_eq!(meta.screenshots, Some(vec![5, 6]));
+        assert_eq!(meta.movies, Some(vec![7]));
+        assert_eq!(meta.movies_thumbnails, Some(vec![8]));
         assert_eq!(
             meta.assets,
             vec![
@@ -331,6 +334,7 @@ mod tests {
                 "resources/steam/413150/logo.png",
                 "resources/steam/413150/library_hero.jpg",
                 "resources/steam/413150/library_600x900.jpg",
+                "resources/steam/413150/header.jpg",
                 "resources/steam/413150/screenshot_0.jpg",
                 "resources/steam/413150/screenshot_1.jpg",
                 "resources/steam/413150/movie_0.mp4",
@@ -342,7 +346,11 @@ mod tests {
             "https://media.steampowered.com/steamcommunity/public/images/apps/413150/abc123.jpg"
         );
         assert_eq!(
-            assets.assets[6].url,
+            assets.assets[4].url,
+            "https://cdn.akamai.steamstatic.com/steam/apps/413150/header.jpg"
+        );
+        assert_eq!(
+            assets.assets[7].url,
             "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
         );
     }

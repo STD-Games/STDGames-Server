@@ -273,6 +273,7 @@ fn build_metadata(game_dir: &Path, data: IgdbGameInfos) -> (GameMetadata, GameAs
         logo: None,
         hero,
         cover,
+        header: None,
         description: data.summary,
         short_description: None,
         screenshots,

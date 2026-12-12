@@ -187,6 +187,10 @@ pub struct GameMetadata {
     pub hero: Option<usize>,
     /// Portrait cover (600x900).
     pub cover: Option<usize>,
+    /// Steam store header capsule (460x215). Absent from caches written
+    /// before it existed, and left out of the JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<usize>,
     /// Long description (HTML for Steam).
     pub description: Option<String>,
     /// One-paragraph description.
