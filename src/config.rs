@@ -17,24 +17,35 @@
 //! `#name#`, `*.swp`, `*.tmp`, `*.part`, ...) and symlinks pointing outside the
 //! config dir are left out. A path is only served when it is in the index,
 //! which is what keeps requests inside the dir.
+//!
+//! [`ConfigStore::write`], [`ConfigStore::delete`] and
+//! [`ConfigStore::history`] edit the `*.toml` files in place (the admin
+//! panel's backend): each change goes through a temp file and a rename, and
+//! the previous contents are kept in a history dir, the last
+//! [`HISTORY_KEEP`] per file.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::{JoinError, spawn_blocking};
 use tokio::time::{MissedTickBehavior, interval};
 use tracing::{debug, info, warn};
 
 /// How often [`ConfigStore::reload_loop`] rescans the dir by default.
 pub const RELOAD_EVERY: Duration = Duration::from_secs(2);
+
+/// How many previous versions of each file the history keeps.
+pub const HISTORY_KEEP: usize = 20;
 
 /// Top-level dirs of the config dir, and whether every file in them is
 /// listed (`true`) or only `*.toml` (`false`).
@@ -121,6 +132,97 @@ pub fn check_path(path: &str) -> Result<(), InvalidPath> {
         Some(segment) => Err(InvalidPath::Segment(segment.to_owned())),
         None => Ok(()),
     }
+}
+
+/// A path that can't be edited: not a plain relative path, outside the
+/// config roots, not a `*.toml` file, or hidden or temporary.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("`{0}` is not an editable config file")]
+pub struct NotEditable(pub String);
+
+/// Checks `path` names a config file that may be edited: it passes
+/// [`check_path`], starts with `games/`, `clients/`, `defaults/` or
+/// `emulators/`, ends in `.toml`, and has no hidden or temp segment.
+///
+/// # Examples
+///
+/// ```
+/// use stdgames_server::config::check_editable;
+///
+/// assert!(check_editable("games/repo.toml").is_ok());
+/// assert!(check_editable("games/art/cover.jpg").is_err());
+/// assert!(check_editable("secret.toml").is_err());
+/// ```
+pub fn check_editable(path: &str) -> Result<(), NotEditable> {
+    let editable = check_path(path).is_ok()
+        && Path::new(path).extension().is_some_and(|e| e == "toml")
+        && path
+            .split_once('/')
+            .is_some_and(|(root, _)| ROOTS.iter().any(|(r, _)| *r == root))
+        && !path.split('/').any(is_ignored);
+    if editable {
+        Ok(())
+    } else {
+        Err(NotEditable(path.to_owned()))
+    }
+}
+
+/// An error changing a config file.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum WriteError {
+    /// The path can't be edited.
+    #[error(transparent)]
+    NotEditable(#[from] NotEditable),
+    /// The file is not the one the caller read: it changed, appeared or was
+    /// removed meanwhile.
+    #[error("the file changed since it was read")]
+    Conflict {
+        /// SHA-256 of the file now, `None` if it doesn't exist.
+        current: Option<String>,
+    },
+    /// The file (or a dir on its way) is a symlink, or resolves outside the
+    /// config dir.
+    #[error("`{0}` resolves outside the config dir or through a symlink")]
+    Outside(String),
+    /// No such version in the file's history.
+    #[error("no version {0} in the history")]
+    NoVersion(u64),
+    /// Reading or writing failed.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+}
+
+impl From<JoinError> for WriteError {
+    fn from(e: JoinError) -> Self {
+        Self::Config(ConfigError::Join(e))
+    }
+}
+
+/// One saved version of a file, in [`ConfigStore::history`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HistoryEntry {
+    /// When it was replaced, in Unix milliseconds; also its id.
+    pub stamp: u64,
+    /// Size in bytes.
+    pub size: u64,
+}
+
+/// The default history dir of a config dir: `config-history` next to it.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// use stdgames_server::config::default_history_dir;
+///
+/// assert_eq!(default_history_dir(Path::new("/data/config")), Path::new("/data/config-history"));
+/// ```
+pub fn default_history_dir(config_dir: &Path) -> PathBuf {
+    config_dir
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .join("config-history")
 }
 
 /// One listed file, as clients see it.
@@ -215,6 +317,8 @@ pub struct ConfigStore {
     root: Arc<Path>,
     // The lock only guards swapping the `Arc`: never held across I/O.
     index: Arc<RwLock<Arc<ConfigIndex>>>,
+    /// Held by each write, so two edits never interleave.
+    writes: Arc<AsyncMutex<()>>,
 }
 
 impl ConfigStore {
@@ -228,6 +332,7 @@ impl ConfigStore {
         let store = Self {
             root: root.into(),
             index: Arc::default(),
+            writes: Arc::default(),
         };
         store.rescan().await?;
         Ok(store)
@@ -307,6 +412,264 @@ impl ConfigStore {
         let path = path.to_owned();
         spawn_blocking(move || read_inside(&root, &path)).await?
     }
+
+    /// Reads an editable file from disk, listed or not. `None` when it
+    /// doesn't exist.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::NotEditable`] for a path [`check_editable`] refuses,
+    /// [`WriteError::Outside`] if it resolves outside the dir, else I/O errors.
+    pub async fn read_editable(&self, path: &str) -> Result<Option<ConfigFile>, WriteError> {
+        check_editable(path)?;
+        let root = Arc::clone(&self.root);
+        let path = path.to_owned();
+        spawn_blocking(move || {
+            let target = resolve_editable(&root, &path)?;
+            Ok(read_current(&target)?.map(|bytes| {
+                let sha256 = hex(&Sha256::digest(&bytes));
+                ConfigFile { bytes, sha256 }
+            }))
+        })
+        .await?
+    }
+
+    /// Replaces (or creates) an editable file, then rescans. The previous
+    /// contents, if any, go to `history`. Returns the new SHA-256.
+    ///
+    /// `expected` is the SHA-256 the caller read, `None` to create a file
+    /// that must not exist yet.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::Conflict`] when the file isn't at `expected` anymore;
+    /// see also [`ConfigStore::read_editable`].
+    pub async fn write(
+        &self,
+        path: &str,
+        contents: Vec<u8>,
+        expected: Option<&str>,
+        history: &Path,
+    ) -> Result<String, WriteError> {
+        check_editable(path)?;
+        let sha256 = {
+            let _write = self.writes.lock().await;
+            let root = Arc::clone(&self.root);
+            let path = path.to_owned();
+            let expected = expected.map(str::to_owned);
+            let history = history.to_owned();
+            spawn_blocking(move || {
+                let target = resolve_editable(&root, &path)?;
+                let previous = check_expected(&target, expected.as_deref())?;
+                if let Some(previous) = previous {
+                    save_history(&history, &path, &previous)?;
+                }
+                if let Some(dir) = target.parent() {
+                    fs::create_dir_all(dir).map_err(ConfigError::io(dir))?;
+                }
+                write_atomic(&target, &contents)?;
+                Ok::<_, WriteError>(hex(&Sha256::digest(&contents)))
+            })
+            .await??
+        };
+        self.rescan().await?;
+        Ok(sha256)
+    }
+
+    /// Removes an editable file, then rescans. Its contents go to `history`.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::Conflict`] when the file is missing or isn't at
+    /// `expected`; see also [`ConfigStore::read_editable`].
+    pub async fn delete(
+        &self,
+        path: &str,
+        expected: &str,
+        history: &Path,
+    ) -> Result<(), WriteError> {
+        check_editable(path)?;
+        {
+            let _write = self.writes.lock().await;
+            let root = Arc::clone(&self.root);
+            let path = path.to_owned();
+            let expected = expected.to_owned();
+            let history = history.to_owned();
+            spawn_blocking(move || {
+                let target = resolve_editable(&root, &path)?;
+                let Some(previous) = check_expected(&target, Some(&expected))? else {
+                    return Err(WriteError::Conflict { current: None });
+                };
+                save_history(&history, &path, &previous)?;
+                fs::remove_file(&target).map_err(ConfigError::io(&target))?;
+                Ok(())
+            })
+            .await??;
+        }
+        self.rescan().await?;
+        Ok(())
+    }
+
+    /// The saved versions of an editable file, newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::NotEditable`] for a path [`check_editable`] refuses,
+    /// else I/O errors.
+    pub async fn history(
+        &self,
+        path: &str,
+        history: &Path,
+    ) -> Result<Vec<HistoryEntry>, WriteError> {
+        check_editable(path)?;
+        let dir = history.join(path);
+        Ok(spawn_blocking(move || list_history(&dir)).await??)
+    }
+
+    /// The contents of one saved version of an editable file.
+    ///
+    /// # Errors
+    ///
+    /// [`WriteError::NoVersion`] if there is no such version; see also
+    /// [`ConfigStore::history`].
+    pub async fn history_version(
+        &self,
+        path: &str,
+        stamp: u64,
+        history: &Path,
+    ) -> Result<Vec<u8>, WriteError> {
+        check_editable(path)?;
+        let file = history.join(path).join(format!("{stamp}.toml"));
+        spawn_blocking(move || match fs::read(&file) {
+            Ok(bytes) => Ok(bytes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(WriteError::NoVersion(stamp)),
+            Err(e) => Err(ConfigError::io(&file)(e).into()),
+        })
+        .await?
+    }
+}
+
+/// Where an editable `rel` lives under `root`, checking that no existing
+/// component on the way is a symlink and that it stays inside `root`.
+fn resolve_editable(root: &Path, rel: &str) -> Result<PathBuf, WriteError> {
+    let real_root = root.canonicalize().map_err(ConfigError::io(root))?;
+    let mut path = real_root.clone();
+    for segment in rel.split('/') {
+        path.push(segment);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(WriteError::Outside(rel.to_owned()));
+            }
+            Ok(_) => {}
+            // Created on write; nothing further down exists either.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+            Err(e) => return Err(ConfigError::io(&path)(e).into()),
+        }
+    }
+    let target = real_root.join(rel);
+    if target.starts_with(&real_root) {
+        Ok(target)
+    } else {
+        Err(WriteError::Outside(rel.to_owned()))
+    }
+}
+
+/// The file's bytes, `None` if it doesn't exist.
+fn read_current(path: &Path) -> Result<Option<Vec<u8>>, ConfigError> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ConfigError::io(path)(e)),
+    }
+}
+
+/// Reads the file and checks it is at `expected` (`None` = absent).
+/// Returns its current bytes.
+fn check_expected(path: &Path, expected: Option<&str>) -> Result<Option<Vec<u8>>, WriteError> {
+    let current = read_current(path)?;
+    let current_sha = current.as_deref().map(|b| hex(&Sha256::digest(b)));
+    if current_sha.as_deref() == expected {
+        Ok(current)
+    } else {
+        Err(WriteError::Conflict {
+            current: current_sha,
+        })
+    }
+}
+
+/// Writes `path` through a hidden temp file in the same dir and a rename.
+/// The temp name is one the scan ignores.
+fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ConfigError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = (|| {
+        let mut file = File::create(&tmp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&tmp, path)
+    })();
+    if let Err(e) = written {
+        // Best effort: the temp file is hidden from the index anyway.
+        let _ = fs::remove_file(&tmp);
+        return Err(ConfigError::io(path)(e));
+    }
+    Ok(())
+}
+
+/// Saves `contents` as the newest version of `rel` and drops the oldest
+/// beyond [`HISTORY_KEEP`].
+fn save_history(history: &Path, rel: &str, contents: &[u8]) -> Result<(), ConfigError> {
+    let dir = history.join(rel);
+    fs::create_dir_all(&dir).map_err(ConfigError::io(&dir))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    // Two saves in the same millisecond get consecutive stamps.
+    let newest = list_history(&dir)?.first().map_or(0, |e| e.stamp);
+    let stamp = now.max(newest.saturating_add(1));
+    write_atomic(&dir.join(format!("{stamp}.toml")), contents)?;
+    for old in list_history(&dir)?.iter().skip(HISTORY_KEEP) {
+        let file = dir.join(format!("{}.toml", old.stamp));
+        fs::remove_file(&file).map_err(ConfigError::io(&file))?;
+    }
+    Ok(())
+}
+
+/// The versions in a file's history dir, newest first. A missing dir is
+/// an empty history.
+fn list_history(dir: &Path) -> Result<Vec<HistoryEntry>, ConfigError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(ConfigError::io(dir)(e)),
+    };
+    let mut versions = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(ConfigError::io(dir))?;
+        let name = entry.file_name();
+        let Some(stamp) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".toml"))
+            .and_then(|n| n.parse().ok())
+        else {
+            continue;
+        };
+        let size = entry
+            .metadata()
+            .map_err(ConfigError::io(&entry.path()))?
+            .len();
+        versions.push(HistoryEntry { stamp, size });
+    }
+    versions.sort_by_key(|v| std::cmp::Reverse(v.stamp));
+    Ok(versions)
 }
 
 /// Reads `root/rel`, checking it still resolves inside `root`.

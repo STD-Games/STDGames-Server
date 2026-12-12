@@ -10,7 +10,7 @@ use axum::response::Response;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use stdgames_server::clients::{ApiClients, Credentials};
-use stdgames_server::config::{ConfigError, ConfigStore};
+use stdgames_server::config::{ConfigError, ConfigStore, WriteError};
 use stdgames_server::{AppState, router};
 use tower::ServiceExt;
 
@@ -391,4 +391,185 @@ async fn failed_rescan_keeps_the_previous_index() {
     let index = store.index();
     assert_eq!(index.generation(), 1);
     assert_eq!(index.sha256("games/repo.toml"), Some(sha(b"repo").as_str()));
+}
+
+#[tokio::test]
+async fn write_replaces_the_file_keeps_history_and_rescans() {
+    let dir = config_dir();
+    let history = tempfile::tempdir().unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+    let old = b"app_id = \"3241660\"\n";
+    let new = b"app_id = \"1\"\n";
+
+    let sha = store
+        .write(
+            "games/repo.toml",
+            new.to_vec(),
+            Some(&sha(old)),
+            history.path(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sha, self::sha(new));
+    assert_eq!(fs::read(dir.path().join("games/repo.toml")).unwrap(), new);
+    assert_eq!(store.index().sha256("games/repo.toml"), Some(sha.as_str()));
+    // No temp file left behind.
+    assert!(
+        fs::read_dir(dir.path().join("games"))
+            .unwrap()
+            .all(|e| { !e.unwrap().file_name().to_string_lossy().ends_with(".tmp") })
+    );
+
+    let versions = store
+        .history("games/repo.toml", history.path())
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 1);
+    let saved = store
+        .history_version("games/repo.toml", versions[0].stamp, history.path())
+        .await
+        .unwrap();
+    assert_eq!(saved, old);
+}
+
+#[tokio::test]
+async fn stale_writes_are_conflicts_and_change_nothing() {
+    let dir = config_dir();
+    let history = tempfile::tempdir().unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+
+    let stale = store
+        .write(
+            "games/repo.toml",
+            b"x = 1\n".to_vec(),
+            Some(&sha(b"other")),
+            history.path(),
+        )
+        .await;
+    assert!(matches!(
+        stale,
+        Err(WriteError::Conflict { current: Some(_) })
+    ));
+    // Creating a file that exists is a conflict too.
+    let exists = store
+        .write("games/repo.toml", b"x = 1\n".to_vec(), None, history.path())
+        .await;
+    assert!(matches!(exists, Err(WriteError::Conflict { .. })));
+    assert_eq!(
+        fs::read(dir.path().join("games/repo.toml")).unwrap(),
+        b"app_id = \"3241660\"\n"
+    );
+    assert_eq!(
+        store
+            .history("games/repo.toml", history.path())
+            .await
+            .unwrap(),
+        []
+    );
+}
+
+#[tokio::test]
+async fn delete_keeps_the_file_in_history() {
+    let dir = config_dir();
+    let history = tempfile::tempdir().unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+    store
+        .delete(
+            "emulators/mgba.toml",
+            &sha(b"id = \"mgba\"\n"),
+            history.path(),
+        )
+        .await
+        .unwrap();
+    assert!(!dir.path().join("emulators/mgba.toml").exists());
+    assert_eq!(store.index().sha256("emulators/mgba.toml"), None);
+    assert_eq!(
+        store
+            .history("emulators/mgba.toml", history.path())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn history_keeps_the_last_twenty_versions() {
+    let dir = config_dir();
+    let history = tempfile::tempdir().unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+    let mut current = sha(b"[env]\n");
+    for n in 0..25 {
+        current = store
+            .write(
+                "defaults/global.toml",
+                format!("n = {n}\n").into_bytes(),
+                Some(&current),
+                history.path(),
+            )
+            .await
+            .unwrap();
+    }
+    let versions = store
+        .history("defaults/global.toml", history.path())
+        .await
+        .unwrap();
+    assert_eq!(versions.len(), 20);
+    // Newest first: the version replaced by the last write is `n = 23`.
+    let newest = store
+        .history_version("defaults/global.toml", versions[0].stamp, history.path())
+        .await
+        .unwrap();
+    assert_eq!(newest, b"n = 23\n");
+}
+
+#[tokio::test]
+async fn only_editable_paths_are_written() {
+    let dir = config_dir();
+    let history = tempfile::tempdir().unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+    for path in [
+        "secret.toml",
+        "games/art/repo-cover.jpg",
+        "games/../secret.toml",
+        "games/.hidden.toml",
+        "defaults/README.md",
+    ] {
+        let written = store
+            .write(path, b"x = 1\n".to_vec(), None, history.path())
+            .await;
+        assert!(matches!(written, Err(WriteError::NotEditable(_))), "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn writes_never_follow_symlinks() {
+    let dir = config_dir();
+    let outside = tempfile::tempdir().unwrap();
+    let history = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("x.toml"), b"x = 1\n").unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("games/linked")).unwrap();
+    std::os::unix::fs::symlink(
+        outside.path().join("x.toml"),
+        dir.path().join("games/x.toml"),
+    )
+    .unwrap();
+    let store = ConfigStore::open(dir.path()).await.unwrap();
+    for path in [
+        "games/linked/x.toml",
+        "games/linked/new.toml",
+        "games/x.toml",
+    ] {
+        let written = store
+            .write(
+                path,
+                b"y = 2\n".to_vec(),
+                Some(&sha(b"x = 1\n")),
+                history.path(),
+            )
+            .await;
+        assert!(matches!(written, Err(WriteError::Outside(_))), "{path}");
+    }
+    assert_eq!(fs::read(outside.path().join("x.toml")).unwrap(), b"x = 1\n");
 }
