@@ -12,7 +12,7 @@ mod ids;
 mod igdb;
 mod steam;
 
-pub use crate::clients::ids::{ClientKind, GameId};
+pub use crate::clients::ids::{ClientKind, GameId, InvalidLang, Lang};
 use crate::clients::igdb::IgdbClient;
 use crate::clients::steam::SteamClient;
 use crate::locks::KeyedLocks;
@@ -267,6 +267,7 @@ impl Credentials {
 #[derive(Debug)]
 pub struct ApiClients {
     resources_path: PathBuf,
+    default_lang: Lang,
     downloads: reqwest::Client,
     igdb: IgdbClient,
     steam: SteamClient,
@@ -277,12 +278,12 @@ pub struct ApiClients {
 impl ApiClients {
     /// Builds the clients. Makes no network call: IGDB logs in on first use.
     ///
-    /// `lang` is the Steam language fetched first; English is always fetched too,
-    /// as a fallback.
+    /// `default_lang` is the language of games cached as `data.json`; English
+    /// is always fetched too, as a fallback for missing Steam texts.
     pub fn new(
         resources: impl Into<PathBuf>,
         credentials: Credentials,
-        lang: &str,
+        default_lang: Lang,
     ) -> Result<Self, ClientError> {
         let api = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -292,32 +293,48 @@ impl ApiClients {
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
             .build()?;
-        let mut languages = vec![lang.to_owned()];
-        if lang != "english" {
-            languages.push("english".to_owned());
-        }
         Ok(Self {
             resources_path: resources.into(),
+            default_lang,
             downloads,
             igdb: IgdbClient::new(api.clone(), credentials.igdb_id, credentials.igdb_secret),
-            steam: SteamClient::new(api, credentials.steam_key, languages),
+            steam: SteamClient::new(api, credentials.steam_key),
             fetching: KeyedLocks::new(),
         })
     }
 
-    /// Returns a game's metadata: from `<resources>/<client>/<id>/data.json` if
-    /// cached, else from the API, downloading its assets and writing the cache.
+    /// The resources dir the games are cached into.
+    pub fn resources(&self) -> &Path {
+        &self.resources_path
+    }
+
+    /// The language used when a request names none.
+    pub fn default_lang(&self) -> &Lang {
+        &self.default_lang
+    }
+
+    /// Returns a game's metadata: from its cache file if there is one, else
+    /// from the API, downloading its assets and writing the cache.
+    ///
+    /// The cache file is `<resources>/<client>/<id>/data.json`, or
+    /// `data.<lang>.json` for a Steam game in another language than the
+    /// default one. IGDB only has English texts, so `lang` doesn't apply to it.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NotFound`] if the API doesn't know the game; other
+    /// variants for API, network and file errors.
     pub async fn fetch_game_metadata(
         &self,
         game: GameId,
-        lang: &str,
+        lang: &Lang,
     ) -> Result<GameMetadata, ClientError> {
         let game_dir = self
             .resources_path
             .join(game.client.as_str())
             .join(game.id.to_string());
-        let data_json_path = game_dir.join("data.json");
-        info!("fetching metadata for {game}");
+        let data_json_path = game_dir.join(self.cache_file_name(game.client, lang));
+        info!("fetching metadata for {game} in {lang}");
 
         if let Some(metadata) = read_cache(&data_json_path).await? {
             debug!("loaded metadata from cache for {game}");
@@ -339,6 +356,13 @@ impl ApiClients {
         fs::create_dir_all(&game_dir).await?;
         write_atomic(&data_json_path, &serde_json::to_vec_pretty(&metadata)?).await?;
         Ok(metadata)
+    }
+
+    fn cache_file_name(&self, client: ClientKind, lang: &Lang) -> String {
+        match client {
+            ClientKind::Steam if *lang != self.default_lang => format!("data.{lang}.json"),
+            ClientKind::Steam | ClientKind::Igdb => "data.json".to_owned(),
+        }
     }
 }
 

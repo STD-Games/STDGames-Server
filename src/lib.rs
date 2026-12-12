@@ -12,10 +12,10 @@
 //!
 //! let credentials = Credentials::new("igdb-id", "igdb-secret", "steam-key");
 //! // No network call here: IGDB logs in on the first request.
-//! let clients = ApiClients::new("resources", credentials, "french")?;
-//! let app = router(AppState::new(clients, "french"), "resources".as_ref());
+//! let clients = ApiClients::new("resources", credentials, "french".parse()?)?;
+//! let app = router(AppState::new(clients), "resources".as_ref());
 //! # drop(app);
-//! # Ok::<(), stdgames_server::clients::ClientError>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! # Features
@@ -28,9 +28,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
-use axum::response::Json;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::json;
 use tokio::task::JoinSet;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
@@ -38,31 +41,36 @@ use tracing::{info, warn};
 
 pub mod clients;
 mod locks;
+pub mod remote;
 
-use crate::clients::{ApiClient, ApiClients, ErrorChain, GameMetadata};
+use crate::clients::{
+    ApiClient, ApiClients, ClientError, ErrorChain, GameId, GameMetadata, InvalidLang, Lang,
+};
+use crate::remote::RemoteMetadata;
 
 /// Shared state of the HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
     clients: Arc<ApiClients>,
-    lang: Arc<str>,
 }
 
 impl AppState {
-    /// Wraps the clients; `lang` is the language of the returned texts.
-    pub fn new(clients: ApiClients, lang: impl Into<Arc<str>>) -> Self {
+    /// Wraps the clients.
+    pub fn new(clients: ApiClients) -> Self {
         Self {
             clients: Arc::new(clients),
-            lang: lang.into(),
         }
     }
 }
 
 /// Builds the HTTP router.
 ///
-/// - `POST /v1/data`: metadata for a set of games.
+/// - `GET /v1/metadata/<client>/<id>?lang=<lang>`: one game's
+///   [`RemoteMetadata`], images as `/cdn/` URLs.
+/// - `POST /v1/data`: legacy, metadata for a set of games with images as
+///   indices into a list of file paths.
 /// - `POST /api/data`: deprecated alias of `/v1/data`, kept for old clients;
-///   it will be removed once the launcher uses `/v1/`.
+///   it will be removed once the launcher uses `/v1/metadata`.
 /// - `GET /cdn/<path>`: files under `resources`.
 /// - `GET /healthz`: `ok`, for container health checks.
 pub fn router(state: AppState, resources: &Path) -> Router {
@@ -73,11 +81,99 @@ pub fn router(state: AppState, resources: &Path) -> Router {
 
     Router::new()
         .nest_service("/cdn/", ServeDir::new(resources))
+        .route("/v1/metadata/{client}/{id}", get(metadata))
         .route("/v1/data", post(data))
         .route("/api/data", post(data))
         .route("/healthz", get(healthz))
         .with_state(state)
         .layer(cors)
+}
+
+/// Query of `GET /v1/metadata/...`.
+#[derive(Debug, Deserialize)]
+struct MetadataQuery {
+    /// Steam language; the server's default when absent.
+    lang: Option<String>,
+}
+
+/// Returns one game's metadata with `/cdn/` URLs.
+async fn metadata(
+    State(state): State<AppState>,
+    UrlPath((client, id)): UrlPath<(String, String)>,
+    Query(query): Query<MetadataQuery>,
+) -> Result<Json<RemoteMetadata>, ApiError> {
+    let game = GameId {
+        client: client.parse()?,
+        id: id
+            .parse()
+            .map_err(|_| ApiError::BadRequest(format!("invalid game id `{id}`")))?,
+    };
+    let lang = query.lang.as_deref().map(str::parse::<Lang>).transpose()?;
+    let lang = lang
+        .as_ref()
+        .unwrap_or_else(|| state.clients.default_lang());
+    let metadata = state.clients.fetch_game_metadata(game, lang).await?;
+    Ok(Json(RemoteMetadata::new(game, metadata)))
+}
+
+/// An error answered as `{"error": "<message>"}` with a matching status.
+#[derive(Debug)]
+enum ApiError {
+    /// The request itself is wrong.
+    BadRequest(String),
+    /// Fetching the game failed.
+    Client(ClientError),
+}
+
+impl From<ClientError> for ApiError {
+    fn from(e: ClientError) -> Self {
+        Self::Client(e)
+    }
+}
+
+impl From<InvalidLang> for ApiError {
+    fn from(e: InvalidLang) -> Self {
+        Self::BadRequest(e.to_string())
+    }
+}
+
+impl ApiError {
+    fn status(&self) -> StatusCode {
+        let Self::Client(e) = self else {
+            return StatusCode::BAD_REQUEST;
+        };
+        match e {
+            ClientError::UnknownClient(_) => StatusCode::BAD_REQUEST,
+            ClientError::NotFound(_) => StatusCode::NOT_FOUND,
+            ClientError::Api(_) | ClientError::HttpStatus { .. } | ClientError::Http(_) => {
+                StatusCode::BAD_GATEWAY
+            }
+            #[cfg(feature = "youtube")]
+            ClientError::Youtube(_) => StatusCode::BAD_GATEWAY,
+            ClientError::MissingEnv(_)
+            | ClientError::NoParent(_)
+            | ClientError::Io(_)
+            | ClientError::Json(_)
+            | ClientError::Join(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        // Only the top-level message goes out; the whole chain is logged.
+        let message = match &self {
+            Self::BadRequest(message) => message.clone(),
+            Self::Client(e) => {
+                if status.is_server_error() {
+                    warn!(error = %ErrorChain(e), "metadata fetch failed");
+                }
+                e.to_string()
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
 }
 
 /// Returns the metadata of each requested game, keyed like the request.
@@ -95,7 +191,10 @@ async fn data(
         let state = state.clone();
         tasks.spawn(async move {
             let fetched = match client.game_id() {
-                Ok(game) => state.clients.fetch_game_metadata(game, &state.lang).await,
+                Ok(game) => {
+                    let lang = state.clients.default_lang();
+                    state.clients.fetch_game_metadata(game, lang).await
+                }
                 Err(e) => Err(e),
             };
             if let Err(e) = &fetched {
@@ -128,4 +227,27 @@ async fn data(
 /// Liveness probe: answers as long as the server serves requests.
 async fn healthz() -> &'static str {
     "ok"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_map_to_statuses() {
+        let status = |e: ClientError| ApiError::from(e).status();
+        assert_eq!(status(ClientError::NotFound(1)), StatusCode::NOT_FOUND);
+        assert_eq!(
+            status(ClientError::UnknownClient("epic".to_owned())),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(ClientError::Api("odd".to_owned())),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(ClientError::Io(std::io::ErrorKind::Other.into())),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 }

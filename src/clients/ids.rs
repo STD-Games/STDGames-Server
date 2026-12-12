@@ -64,6 +64,46 @@ impl fmt::Display for GameId {
     }
 }
 
+/// A Steam language name such as `french`, `english` or `schinese`.
+///
+/// Parsed lowercase, 1 to 32 ASCII letters: it ends up in a cache file name
+/// (`data.<lang>.json`), so nothing else gets through.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Lang(String);
+
+/// The language this server always fetches as a fallback.
+pub(crate) const ENGLISH: &str = "english";
+
+impl Lang {
+    /// The language name, lowercase.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Lang {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A language that isn't 1 to 32 ASCII letters.
+#[derive(Debug, thiserror::Error)]
+#[error("invalid language `{0}`: expected a Steam language name such as `french`")]
+pub struct InvalidLang(String);
+
+impl FromStr for Lang {
+    type Err = InvalidLang;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if (1..=32).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic()) {
+            Ok(Self(s.to_ascii_lowercase()))
+        } else {
+            Err(InvalidLang(s.to_owned()))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,5 +129,17 @@ mod tests {
             id: 413_150,
         };
         assert_eq!(game.to_string(), "steam/413150");
+    }
+
+    #[test]
+    fn parses_lang_lowercase() {
+        assert_eq!("French".parse::<Lang>().unwrap().as_str(), "french");
+    }
+
+    #[test]
+    fn rejects_lang_that_could_escape_a_file_name() {
+        for bad in ["", "../x", "fr/en", "fr.json", "fr-FR", &"a".repeat(33)] {
+            assert!(bad.parse::<Lang>().is_err(), "{bad:?} was accepted");
+        }
     }
 }

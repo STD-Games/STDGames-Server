@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use clap::Parser;
-use stdgames_server::clients::{ApiClients, Credentials};
+use stdgames_server::clients::{ApiClients, Credentials, Lang};
 use stdgames_server::{AppState, router};
 use tokio::net::TcpListener;
 use tracing::info;
@@ -25,7 +25,7 @@ struct Args {
     resources: PathBuf,
     /// Steam language of the returned texts (English is the fallback).
     #[arg(long, env = "STDG_SERVER_LANG", default_value = "french")]
-    lang: String,
+    lang: Lang,
 }
 
 #[tokio::main]
@@ -38,9 +38,9 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     let credentials = Credentials::from_env().context("reading API keys")?;
-    let clients = ApiClients::new(&args.resources, credentials, &args.lang)
+    let clients = ApiClients::new(&args.resources, credentials, args.lang)
         .context("building HTTP clients")?;
-    let app = router(AppState::new(clients, args.lang), &args.resources);
+    let app = router(AppState::new(clients), &args.resources);
 
     let listener = TcpListener::bind(args.listen)
         .await
