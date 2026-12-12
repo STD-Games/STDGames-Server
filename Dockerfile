@@ -30,19 +30,23 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates busybox \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --no-create-home --home-dir /data stdg \
-    && mkdir -p /data/resources /data/config \
+    && mkdir -p /data/resources /data/config /data/config-history /data/admin \
+    && chmod 700 /data/admin \
     && chown -R stdg:stdg /data
 
 COPY --from=builder /src/target/release/stdgames-server /usr/local/bin/stdgames-server
 
-# Secrets (IGDB_ID, IGDB_SECRET, STEAM_KEY) come at run time, never from the image.
+# Secrets (IGDB_ID, IGDB_SECRET, STEAM_KEY, STDG_GAMEFETCH_ADMIN_KEY) come at
+# run time, never from the image.
 ENV STDG_SERVER_LISTEN=0.0.0.0:3000 \
     STDG_SERVER_RESOURCES=/data/resources \
-    STDG_SERVER_CONFIG_DIR=/data/config
+    STDG_SERVER_CONFIG_DIR=/data/config \
+    STDG_HISTORY_DIR=/data/config-history \
+    STDG_ADMIN_DIR=/data/admin
 
 USER 10001:10001
 WORKDIR /data
-VOLUME ["/data/resources", "/data/config"]
+VOLUME ["/data/resources", "/data/config", "/data/config-history", "/data/admin"]
 EXPOSE 3000
 
 # The port is taken from STDG_SERVER_LISTEN, so overriding it keeps the check right.
