@@ -30,7 +30,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
-use axum::routing::post;
+use axum::routing::{get, post};
 use tokio::task::JoinSet;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
@@ -64,6 +64,7 @@ impl AppState {
 /// - `POST /api/data`: deprecated alias of `/v1/data`, kept for old clients;
 ///   it will be removed once the launcher uses `/v1/`.
 /// - `GET /cdn/<path>`: files under `resources`.
+/// - `GET /healthz`: `ok`, for container health checks.
 pub fn router(state: AppState, resources: &Path) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -74,6 +75,7 @@ pub fn router(state: AppState, resources: &Path) -> Router {
         .nest_service("/cdn/", ServeDir::new(resources))
         .route("/v1/data", post(data))
         .route("/api/data", post(data))
+        .route("/healthz", get(healthz))
         .with_state(state)
         .layer(cors)
 }
@@ -121,4 +123,9 @@ async fn data(
         }
     }
     Json(metadata)
+}
+
+/// Liveness probe: answers as long as the server serves requests.
+async fn healthz() -> &'static str {
+    "ok"
 }

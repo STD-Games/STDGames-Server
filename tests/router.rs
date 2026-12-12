@@ -114,3 +114,13 @@ async fn cdn_missing_file_is_404() {
     let response = app(dir.path()).oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn healthz_answers_ok() {
+    let dir = resources();
+    let request = Request::get("/healthz").body(Body::empty()).unwrap();
+    let response = app(dir.path()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&bytes[..], b"ok");
+}
