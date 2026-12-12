@@ -277,3 +277,113 @@ fn non_empty<T>(v: Vec<T>) -> Option<Vec<T>> {
     if v.is_empty() { None } else { Some(v) }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const APPDETAILS_FR: &str = include_str!("../../tests/fixtures/steam_appdetails_french.json");
+    const APPDETAILS_EN: &str = include_str!("../../tests/fixtures/steam_appdetails_english.json");
+    const APP_ID: u32 = 413_150;
+
+    fn fixture(json: &str) -> AppData {
+        let response: SteamApiResponse = serde_json::from_str(json).unwrap();
+        parse_app_details(response, APP_ID).unwrap()
+    }
+
+    fn both_langs() -> HashMap<String, AppData> {
+        HashMap::from([
+            ("french".to_owned(), fixture(APPDETAILS_FR)),
+            ("english".to_owned(), fixture(APPDETAILS_EN)),
+        ])
+    }
+
+    #[test]
+    fn maps_app_details_to_metadata() {
+        let dir = Path::new("resources/steam/413150");
+        let icon = Some(icon_url(APP_ID, "abc123"));
+        let (meta, assets) =
+            build_metadata(dir, APP_ID, &both_langs(), "french", "french", icon).unwrap();
+
+        assert_eq!(meta.name.as_deref(), Some("Stardew Valley"));
+        assert_eq!(
+            meta.short_description.as_deref(),
+            Some("Vous avez hérité de l'ancienne ferme de votre grand-père.")
+        );
+        assert_eq!(
+            meta.store_pages,
+            Some(vec!["https://store.steampowered.com/app/413150".to_owned()])
+        );
+        assert_eq!(
+            meta.tags,
+            Some(vec!["Indépendant".to_owned(), "RPG".to_owned()])
+        );
+        assert_eq!(meta.icon, Some(0));
+        assert_eq!(meta.logo, Some(1));
+        assert_eq!(meta.hero, Some(2));
+        assert_eq!(meta.cover, Some(3));
+        assert_eq!(meta.screenshots, Some(vec![4, 5]));
+        assert_eq!(meta.movies, Some(vec![6]));
+        assert_eq!(meta.movies_thumbnails, Some(vec![7]));
+        assert_eq!(
+            meta.assets,
+            vec![
+                "resources/steam/413150/icon.jpg",
+                "resources/steam/413150/logo.png",
+                "resources/steam/413150/library_hero.jpg",
+                "resources/steam/413150/library_600x900.jpg",
+                "resources/steam/413150/screenshot_0.jpg",
+                "resources/steam/413150/screenshot_1.jpg",
+                "resources/steam/413150/movie_0.mp4",
+                "resources/steam/413150/movie_thumbnail_Stardew_Valley_Trailer.jpg",
+            ]
+        );
+        assert_eq!(
+            assets.assets[0].url,
+            "https://media.steampowered.com/steamcommunity/public/images/apps/413150/abc123.jpg"
+        );
+        assert_eq!(
+            assets.assets[6].url,
+            "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
+        );
+    }
+
+    #[test]
+    fn falls_back_to_preferred_language_text() {
+        let dir = Path::new("r");
+        let (meta, _) =
+            build_metadata(dir, APP_ID, &both_langs(), "french", "german", None).unwrap();
+        assert_eq!(
+            meta.tags,
+            Some(vec!["Indépendant".to_owned(), "RPG".to_owned()])
+        );
+        assert_eq!(meta.icon, None);
+        assert_eq!(meta.logo, Some(0));
+    }
+
+    #[test]
+    fn uses_requested_language_text() {
+        let dir = Path::new("r");
+        let (meta, _) =
+            build_metadata(dir, APP_ID, &both_langs(), "french", "english", None).unwrap();
+        assert_eq!(meta.tags, Some(vec!["Indie".to_owned(), "RPG".to_owned()]));
+    }
+
+    #[test]
+    fn unsuccessful_app_is_not_found() {
+        let response: SteamApiResponse =
+            serde_json::from_str(r#"{"413150": {"success": false}}"#).unwrap();
+        assert!(matches!(
+            parse_app_details(response, APP_ID),
+            Err(ClientError::NotFound(APP_ID))
+        ));
+    }
+
+    #[test]
+    fn missing_app_is_an_api_error() {
+        let response: SteamApiResponse = serde_json::from_str("{}").unwrap();
+        assert!(matches!(
+            parse_app_details(response, APP_ID),
+            Err(ClientError::Api(_))
+        ));
+    }
+}

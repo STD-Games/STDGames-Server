@@ -260,3 +260,99 @@ fn build_metadata(game_dir: &Path, data: IgdbGameInfos) -> (GameMetadata, GameAs
     (metadata, assets)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MULTIQUERY: &str = include_str!("../../tests/fixtures/igdb_multiquery.json");
+
+    fn game() -> IgdbGameInfos {
+        parse_multiquery::<IgdbGameInfos>(MULTIQUERY)
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap()
+    }
+
+    #[test]
+    fn maps_game_to_metadata() {
+        let (meta, assets) = build_metadata(Path::new("resources/igdb/1942"), game());
+
+        assert_eq!(meta.name.as_deref(), Some("The Witcher 3: Wild Hunt"));
+        assert_eq!(
+            meta.description.as_deref(),
+            Some("RPG and sequel to The Witcher 2.")
+        );
+        assert_eq!(
+            meta.tags,
+            Some(vec![
+                "Role-playing (RPG)".to_owned(),
+                "Adventure".to_owned()
+            ])
+        );
+        assert_eq!(
+            meta.store_pages,
+            Some(vec![
+                "https://thewitcher.com".to_owned(),
+                "https://store.steampowered.com/app/292030".to_owned(),
+            ])
+        );
+        assert_eq!(meta.icon, None);
+        assert_eq!(meta.logo, None);
+        assert_eq!(meta.cover, Some(0));
+        assert_eq!(meta.hero, Some(1));
+        assert_eq!(meta.screenshots, Some(vec![2, 3]));
+        assert_eq!(meta.movies_thumbnails, None);
+        assert_eq!(
+            assets.assets[0].url,
+            "https://images.igdb.com/igdb/image/upload/t_cover_big_2x/co1wyy.jpg"
+        );
+        assert_eq!(
+            assets.assets[1].url,
+            "https://images.igdb.com/igdb/image/upload/t_1080p_2x/ar5l8.jpg"
+        );
+        assert_eq!(
+            meta.assets[2],
+            "resources/igdb/1942/em1y2ugcwy2myuhvb9db.jpg"
+        );
+    }
+
+    #[cfg(feature = "youtube")]
+    #[test]
+    fn lists_youtube_trailers() {
+        let (meta, assets) = build_metadata(Path::new("r"), game());
+        assert_eq!(meta.movies, Some(vec![4]));
+        assert_eq!(
+            assets.assets[4].url,
+            "https://www.youtube.com/watch?v=c0i88t0Kacs"
+        );
+    }
+
+    #[cfg(not(feature = "youtube"))]
+    #[test]
+    fn skips_trailers_without_youtube() {
+        let (meta, assets) = build_metadata(Path::new("r"), game());
+        assert_eq!(meta.movies, None);
+        assert_eq!(assets.assets.len(), 4);
+    }
+
+    #[test]
+    fn game_without_optional_fields() {
+        let games: Vec<IgdbGameInfos> =
+            parse_multiquery(r#"[{"name": "games", "result": [{"id": 1, "name": "Bare"}]}]"#)
+                .unwrap();
+        let (meta, assets) = build_metadata(Path::new("r"), games.into_iter().next().unwrap());
+        assert_eq!(meta.name.as_deref(), Some("Bare"));
+        assert_eq!(meta.description, None);
+        assert_eq!(meta.assets, Vec::<String>::new());
+        assert_eq!(assets.assets.len(), 0);
+    }
+
+    #[test]
+    fn empty_multiquery_is_an_api_error() {
+        assert!(matches!(
+            parse_multiquery::<IgdbGameInfos>("[]"),
+            Err(ClientError::Api(_))
+        ));
+    }
+}

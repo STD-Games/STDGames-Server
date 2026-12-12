@@ -1,0 +1,52 @@
+{
+  "413150": {
+    "success": true,
+    "data": {
+      "type": "game",
+      "name": "Stardew Valley",
+      "steam_appid": 413150,
+      "required_age": 0,
+      "is_free": false,
+      "detailed_description": "<p>Vous avez hérité de l'ancienne ferme de votre grand-père, à Stardew Valley.</p>",
+      "about_the_game": "<p>Vous avez hérité de l'ancienne ferme de votre grand-père.</p>",
+      "short_description": "Vous avez hérité de l'ancienne ferme de votre grand-père.",
+      "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/header.jpg",
+      "capsule_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/capsule_231x87.jpg",
+      "background": "https://store.akamai.steamstatic.com/images/storepagebackground/app/413150",
+      "background_raw": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/page_bg_raw.jpg",
+      "developers": ["ConcernedApe"],
+      "genres": [
+        { "id": "23", "description": "Indépendant" },
+        { "id": "3", "description": "RPG" }
+      ],
+      "screenshots": [
+        {
+          "id": 0,
+          "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_b887651a93b0525739049eb4194f633de2df75be.600x338.jpg",
+          "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_b887651a93b0525739049eb4194f633de2df75be.1920x1080.jpg"
+        },
+        {
+          "id": 1,
+          "path_thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_9ac899fe2cda15d48b0549bba77ef8c4a090a71c.600x338.jpg",
+          "path_full": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/413150/ss_9ac899fe2cda15d48b0549bba77ef8c4a090a71c.1920x1080.jpg"
+        }
+      ],
+      "movies": [
+        {
+          "id": 256660296,
+          "name": "Stardew Valley Trailer",
+          "thumbnail": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/256660296/movie.293x165.jpg",
+          "webm": {
+            "480": "http://video.akamai.steamstatic.com/store_trailers/256660296/movie480.webm",
+            "max": "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.webm"
+          },
+          "mp4": {
+            "480": "http://video.akamai.steamstatic.com/store_trailers/256660296/movie480.mp4",
+            "max": "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
+          },
+          "highlight": true
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,33 @@
+[
+  {
+    "name": "Get Games Infos",
+    "result": [
+      {
+        "id": 1942,
+        "name": "The Witcher 3: Wild Hunt",
+        "slug": "the-witcher-3-wild-hunt",
+        "summary": "RPG and sequel to The Witcher 2.",
+        "cover": { "id": 89386, "image_id": "co1wyy" },
+        "genres": [
+          { "id": 12, "name": "Role-playing (RPG)", "slug": "role-playing-rpg" },
+          { "id": 31, "name": "Adventure", "slug": "adventure" }
+        ],
+        "artworks": [
+          { "id": 6034, "image_id": "ar5l8" },
+          { "id": 6035, "image_id": "ar5l9" }
+        ],
+        "screenshots": [
+          { "id": 7346, "image_id": "em1y2ugcwy2myuhvb9db" },
+          { "id": 7347, "image_id": "usxccsncekxg0wd1v6ee" }
+        ],
+        "videos": [
+          { "id": 4, "video_id": "c0i88t0Kacs" }
+        ],
+        "websites": [
+          { "id": 17869, "url": "https://thewitcher.com", "type": 1 },
+          { "id": 17870, "url": "https://store.steampowered.com/app/292030", "type": 13 }
+        ]
+      }
+    ]
+  }
+]
