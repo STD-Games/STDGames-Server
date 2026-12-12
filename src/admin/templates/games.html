@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Games · STDGames admin{% endblock %}
+{% block main %}
+<h1>Games</h1>
+{% if remote_error %}<p class="error">gamefetch: {{ remote_error }}</p>{% endif %}
+<form method="post" action="/admin/games" class="inline">
+  <label>New game <input name="id" placeholder="game-id" pattern="[a-z0-9_\-][a-z0-9._\-]*" maxlength="64" required></label>
+  <button type="submit">Create</button>
+</form>
+<ul class="grid">
+{% for card in cards %}
+  <li class="card">
+    <a href="/admin/games/{{ card.id }}">
+      {% if card.cover %}
+      <img src="{{ card.cover }}" alt="" loading="lazy">
+      {% elif card.lazy %}
+      <div class="cover placeholder" hx-get="/admin/games/{{ card.id }}/cover" hx-trigger="load" hx-swap="outerHTML"></div>
+      {% else %}
+      <div class="cover placeholder"></div>
+      {% endif %}
+      <span class="name">{{ card.name or card.id }}</span>
+    </a>
+    <span class="meta">
+      {% if card.latest %}{{ card.latest }} · {{ card.size | bytes }}{% elif gamefetch %}not published{% endif %}
+      {% if gamefetch %}<a href="/admin/games/{{ card.id }}/builds">Builds</a>{% endif %}
+    </span>
+  </li>
+{% else %}
+  <li>No game yet.</li>
+{% endfor %}
+</ul>
+{% endblock %}

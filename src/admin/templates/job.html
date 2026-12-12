@@ -1,0 +1,6 @@
+<div class="job {{ job.state }}" id="job"{% if job.state == "queued" or job.state == "running" %} hx-get="/admin/jobs/{{ job.id }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <strong>Publish {{ job.game }} {{ job.version }}: {{ job.state }}</strong>
+  {% if job.message %}<p>{{ job.message }}</p>{% endif %}
+  {% if job.state == "queued" or job.state == "running" %}<p class="note">This updates by itself every 2 s (reload the page without JavaScript).</p>{% endif %}
+  {% if job.state == "done" %}<p><a href="/admin/games/{{ job.game }}/builds">Reload the versions</a></p>{% endif %}
+</div>

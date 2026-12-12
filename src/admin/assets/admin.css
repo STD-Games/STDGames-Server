@@ -1,0 +1,65 @@
+/* STDGames admin panel. Plain CSS, no inline styles (strict CSP). */
+:root {
+  --bg: #15171c;
+  --panel: #1e2128;
+  --line: #2f333d;
+  --text: #e4e6eb;
+  --muted: #9aa0ab;
+  --accent: #6ea8fe;
+  --error: #ff7b72;
+  --ok: #7ee787;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+a { color: var(--accent); }
+header { display: flex; justify-content: space-between; align-items: center; padding: .6rem 1.2rem; background: var(--panel); border-bottom: 1px solid var(--line); }
+nav { display: flex; gap: 1.2rem; align-items: center; }
+nav a { text-decoration: none; color: var(--muted); }
+nav a[aria-current="page"] { color: var(--text); font-weight: 600; }
+.logout span { color: var(--muted); margin-right: .5rem; }
+main { max-width: 72rem; margin: 0 auto; padding: 1.2rem; }
+main.login { max-width: 22rem; margin-top: 12vh; }
+main.login form { display: flex; flex-direction: column; gap: .8rem; }
+label { display: inline-flex; flex-direction: column; gap: .2rem; color: var(--muted); margin-right: .8rem; }
+label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; gap: .4rem; }
+input, select, textarea, button { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: .35rem .5rem; }
+button { background: var(--accent); color: #0b1020; border: 0; cursor: pointer; font-weight: 600; }
+.danger button { background: var(--error); }
+form.inline { display: flex; align-items: end; flex-wrap: wrap; gap: .5rem; margin: .6rem 0; }
+form { margin: .6rem 0; }
+.error { color: var(--error); }
+.note { color: var(--muted); }
+table { border-collapse: collapse; width: 100%; margin: .6rem 0; }
+th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; }
+td form { margin: 0; }
+.grid { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 1rem; }
+.card { background: var(--panel); border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; }
+.card > a { text-decoration: none; color: var(--text); display: flex; flex-direction: column; }
+.card img, .card .cover { width: 100%; aspect-ratio: 2 / 3; object-fit: cover; display: block; }
+.cover.placeholder { background: linear-gradient(135deg, #2a2e37, #1b1e24); }
+.card .name { padding: .4rem .6rem 0; font-weight: 600; }
+.card .meta { padding: 0 .6rem .5rem; color: var(--muted); font-size: .85rem; display: flex; justify-content: space-between; gap: .4rem; }
+.files { columns: 2; }
+form.editor { display: flex; flex-direction: column; gap: .6rem; align-items: start; }
+textarea.editor, form.editor textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 14px; }
+.CodeMirror { width: 100%; height: 34rem; border: 1px solid var(--line); border-radius: 4px; background: #0f1115; color: var(--text); font-family: ui-monospace, monospace; font-size: 14px; }
+.CodeMirror-gutters { background: var(--panel); border-right: 1px solid var(--line); }
+.CodeMirror-linenumber { color: var(--muted); }
+.CodeMirror-cursor { border-left-color: var(--text); }
+.CodeMirror-selected { background: #2f3b52 !important; }
+.cm-header, .cm-keyword { color: #d2a8ff; }
+.cm-string { color: #a5d6ff; }
+.cm-number, .cm-atom { color: #79c0ff; }
+.cm-comment { color: #8b949e; }
+.cm-property, .cm-variable-2 { color: #7ee787; }
+.cm-bracket { color: var(--muted); }
+.toml-error-line { background: rgba(255, 123, 114, .18); }
+.job { padding: .6rem .8rem; border-radius: 6px; background: var(--panel); border-left: 4px solid var(--muted); margin: .8rem 0; }
+.job.done { border-color: var(--ok); }
+.job.failed { border-color: var(--error); }
+.job p { margin: .3rem 0 0; }
+.created { background: var(--panel); padding: .6rem .8rem; border-left: 4px solid var(--ok); border-radius: 6px; }
+input.token { width: 100%; font-family: ui-monospace, monospace; }
+progress { width: 100%; }

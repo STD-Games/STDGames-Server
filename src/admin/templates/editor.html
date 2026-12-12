@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ path }} · STDGames admin{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/admin/assets/codemirror/codemirror.css?v={{ v }}">
+<script src="/admin/assets/codemirror/codemirror.js?v={{ v }}" defer></script>
+<script src="/admin/assets/codemirror/toml.js?v={{ v }}" defer></script>
+{% endblock %}
+{% block main %}
+<h1>{{ path }}</h1>
+{% if game and gamefetch %}<p><a href="/admin/games/{{ game }}/builds">Builds of {{ game }}</a></p>{% endif %}
+{% if conflict %}
+<p class="error">This file was edited elsewhere since you opened it. Your text is below:
+copy it, then <a href="{{ editor_url }}">reload the file</a> and redo your change.</p>
+<textarea class="editor" readonly rows="30">{{ text }}</textarea>
+{% else %}
+{% if error %}<p class="error" id="toml-error" data-line="{{ error.line }}">Invalid TOML at line {{ error.line }}, column {{ error.column }}: {{ error.message }}. The file was not changed.</p>{% endif %}
+{% if not sha256 %}<p class="note">This file was deleted. Restore a version below, or save to create it again.</p>{% endif %}
+<form method="post" action="/admin/save" class="editor">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input type="hidden" name="sha256" value="{{ sha256 or "" }}">
+  <textarea id="editor" name="text" rows="30" spellcheck="false">{{ text }}</textarea>
+  <button type="submit">Save</button>
+</form>
+{% endif %}
+
+<h2>History</h2>
+{% if history %}
+<table>
+  <thead><tr><th>Replaced</th><th>Size</th><th></th></tr></thead>
+  <tbody>
+  {% for entry in history %}
+  <tr>
+    <td>{{ entry.stamp | date }}</td>
+    <td>{{ entry.size | bytes }}</td>
+    <td>
+      <form method="post" action="/admin/restore" data-confirm="Restore this version?">
+        <input type="hidden" name="path" value="{{ path }}">
+        <input type="hidden" name="stamp" value="{{ entry.stamp }}">
+        <input type="hidden" name="sha256" value="{{ sha256 or "" }}">
+        <button type="submit">Restore</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No previous version.</p>
+{% endif %}
+
+{% if sha256 and not conflict %}
+<h2>Delete</h2>
+<form method="post" action="/admin/delete" class="danger">
+  <input type="hidden" name="path" value="{{ path }}">
+  <input type="hidden" name="sha256" value="{{ sha256 }}">
+  <label><input type="checkbox" name="confirm" value="yes" required> Yes, delete {{ path }} (it stays in the history)</label>
+  <button type="submit">Delete</button>
+</form>
+{% endif %}
+{% endblock %}

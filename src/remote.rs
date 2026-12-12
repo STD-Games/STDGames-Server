@@ -121,7 +121,7 @@ fn asset_url(game: GameId, assets: &[String], index: usize) -> Option<String> {
 
 /// Percent-encodes every byte but RFC 3986 unreserved ones. Steam trailer
 /// thumbnails are named after the trailer, so they can hold any character.
-fn percent_encode(segment: &str) -> String {
+pub(crate) fn percent_encode(segment: &str) -> String {
     let mut encoded = String::with_capacity(segment.len());
     for byte in segment.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {

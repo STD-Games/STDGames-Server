@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Builds of {{ id }} · STDGames admin{% endblock %}
+{% block head %}<script src="/admin/assets/upload.js?v={{ v }}" defer></script>{% endblock %}
+{% block main %}
+<h1>Builds of {{ id }}</h1>
+<p><a href="/admin/games/{{ id }}">Edit games/{{ id }}.toml</a></p>
+{% if job %}{% include "job.html" %}{% endif %}
+
+<h2>Versions</h2>
+{% if versions %}
+<table>
+  <thead><tr><th>Version</th><th>Published</th><th>Size</th><th></th></tr></thead>
+  <tbody>
+  {% for r in versions %}
+  <tr><td>{{ r.version }}</td><td>{{ r.published | date_secs }}</td><td>{{ r.size | bytes }}</td><td>{% if r.latest %}latest{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Not published yet.</p>
+{% endif %}
+
+<h2>Upload a build</h2>
+<form id="upload" method="post" action="/admin/games/{{ id }}/uploads" data-game="{{ id }}">
+  <label>Version <input name="version" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
+  <label>Folder <input type="file" name="folder" webkitdirectory multiple required></label>
+  <button type="submit">Upload</button>
+  <p class="note" id="upload-resume" hidden></p>
+  <progress id="upload-progress" max="1" value="0" hidden></progress>
+  <p id="upload-status" role="status"></p>
+  <noscript><p class="error">Uploading needs JavaScript. Without it, copy the folder into the games host's import dir (rsync), then publish it below.</p></noscript>
+</form>
+
+<h2>Publish an import</h2>
+{% if imports %}
+<form method="post" action="/admin/games/{{ id }}/publish">
+  <label>Folder
+    <select name="import" required>
+      {% for i in imports %}<option value="{{ i.name }}">{{ i.name }} ({{ i.files }} files, {{ i.size | bytes }})</option>{% endfor %}
+    </select>
+  </label>
+  <label>Version <input name="version" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
+  <label><input type="checkbox" name="delete_import" value="yes"> Delete the folder once published (it is also what Gamefs shares)</label>
+  <button type="submit">Publish</button>
+</form>
+<h3>Import folders</h3>
+<table>
+  <thead><tr><th>Folder</th><th>Files</th><th>Size</th><th></th></tr></thead>
+  <tbody>
+  {% for i in imports %}
+  <tr>
+    <td>{{ i.name }}</td><td>{{ i.files }}</td><td>{{ i.size | bytes }}</td>
+    <td>
+      <form method="post" action="/admin/imports/{{ i.name | urlencode }}/delete" class="inline">
+        <input type="hidden" name="game" value="{{ id }}">
+        <label><input type="checkbox" name="confirm" value="yes" required> sure</label>
+        <button type="submit">Delete</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>The import dir is empty: upload a build above, or copy one there.</p>
+{% endif %}
+
+<h2>Old versions</h2>
+{% if gc %}<p class="note">Removed {{ gc.versions }} versions, {{ gc.manifests }} manifests, {{ gc.chunks }} chunks ({{ gc.bytes | bytes }}).</p>{% endif %}
+<form method="post" action="/admin/gc" class="inline" data-confirm="Delete old versions of every game?">
+  <input type="hidden" name="game" value="{{ id }}">
+  <label>Keep the last <input name="keep" type="number" min="1" value="2" required> versions of every game</label>
+  <button type="submit">Collect</button>
+</form>
+{% endblock %}

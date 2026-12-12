@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
+<title>{% block title %}STDGames admin{% endblock %}</title>
+<link rel="stylesheet" href="/admin/assets/admin.css?v={{ v }}">
+{% block head %}{% endblock %}
+<script src="/admin/assets/htmx/htmx.min.js?v={{ v }}" defer></script>
+<script src="/admin/assets/admin.js?v={{ v }}" defer></script>
+</head>
+<body>
+<header>
+  <nav>
+    <strong>STDGames</strong>
+    <a href="/admin/"{% if page == "games" %} aria-current="page"{% endif %}>Games</a>
+    <a href="/admin/configs"{% if page == "configs" %} aria-current="page"{% endif %}>Configs</a>
+    {% if gamefetch %}<a href="/admin/tokens"{% if page == "tokens" %} aria-current="page"{% endif %}>Tokens</a>{% endif %}
+  </nav>
+  <form method="post" action="/admin/logout" class="logout">
+    <span>{{ admin }}</span>
+    <button type="submit">Log out</button>
+  </form>
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

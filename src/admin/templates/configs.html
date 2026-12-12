@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Configs · STDGames admin{% endblock %}
+{% block main %}
+<h1>Configs</h1>
+{% for group in groups %}
+<h2>{{ group.root }}/</h2>
+<ul class="files">
+  {% for file in group.files %}
+  <li><a href="/admin/edit?path={{ file | urlencode }}">{{ file }}</a></li>
+  {% else %}
+  <li>No file.</li>
+  {% endfor %}
+</ul>
+{% endfor %}
+<h2>New file</h2>
+<form method="post" action="/admin/new" class="inline">
+  <label>Path <input name="path" placeholder="emulators/name.toml" pattern="(defaults|emulators|clients)/.+\.toml" required></label>
+  <button type="submit">Create</button>
+</form>
+{% endblock %}

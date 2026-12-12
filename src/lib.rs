@@ -24,6 +24,8 @@
 //!
 //! - `youtube` (default): download IGDB trailers (hosted on `YouTube`) with
 //!   `rusty_ytdl`. Without it, IGDB games list no movies.
+//! - `admin` (default): the web admin panel under `/admin` ([`admin`]),
+//!   enabled at run time with [`AppState::with_admin`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,6 +43,8 @@ use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
+#[cfg(feature = "admin")]
+pub mod admin;
 pub mod clients;
 pub mod config;
 mod locks;
@@ -57,6 +61,8 @@ use crate::remote::RemoteMetadata;
 pub struct AppState {
     clients: Arc<ApiClients>,
     config: Option<ConfigStore>,
+    #[cfg(feature = "admin")]
+    admin: Option<admin::AdminState>,
 }
 
 impl AppState {
@@ -65,6 +71,8 @@ impl AppState {
         Self {
             clients: Arc::new(clients),
             config: None,
+            #[cfg(feature = "admin")]
+            admin: None,
         }
     }
 
@@ -73,6 +81,24 @@ impl AppState {
     pub fn with_config(mut self, store: ConfigStore) -> Self {
         self.config = Some(store);
         self
+    }
+
+    /// Serves the admin panel under `/admin`. Call it after
+    /// [`AppState::with_config`]: the panel edits that config dir.
+    ///
+    /// # Errors
+    ///
+    /// [`admin::AdminError::NoConfigDir`] without a config dir, or when the
+    /// gamefetch settings are invalid.
+    #[cfg(feature = "admin")]
+    pub fn with_admin(mut self, settings: admin::AdminSettings) -> Result<Self, admin::AdminError> {
+        let config = self.config.clone().ok_or(admin::AdminError::NoConfigDir)?;
+        self.admin = Some(admin::AdminState::new(
+            settings,
+            config,
+            Arc::clone(&self.clients),
+        )?);
+        Ok(self)
     }
 }
 
@@ -89,13 +115,18 @@ impl AppState {
 ///   Both config routes answer `404` when the state has no config dir.
 /// - `GET /cdn/<path>`: files under `resources`.
 /// - `GET /healthz`: `ok`, for container health checks.
+/// - `/admin/...`: the admin panel, when the state has one
+///   ([`AppState::with_admin`]). The public routes above allow any CORS
+///   origin; the panel sends no CORS header at all.
 pub fn router(state: AppState, resources: &Path) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
         .allow_headers(Any);
 
-    Router::new()
+    #[cfg(feature = "admin")]
+    let admin = state.admin.clone();
+    let public = Router::new()
         .nest_service("/cdn/", ServeDir::new(resources))
         .route("/v1/metadata/{client}/{id}", get(metadata))
         .route("/v1/config/index", get(config_index))
@@ -104,7 +135,12 @@ pub fn router(state: AppState, resources: &Path) -> Router {
         .route("/api/data", post(data))
         .route("/healthz", get(healthz))
         .with_state(state)
-        .layer(cors)
+        .layer(cors);
+    #[cfg(feature = "admin")]
+    if let Some(admin) = admin {
+        return public.merge(admin::router(admin));
+    }
+    public
 }
 
 /// Query of `GET /v1/metadata/...`.
