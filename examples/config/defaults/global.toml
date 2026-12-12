@@ -1,0 +1,85 @@
+# The server's copy of the launcher defaults, sent to every client through
+# `GET /v1/config/...`. Copied from the launcher's defaults/global.toml, with
+# [download] and [storage.remote] filled in so clients learn the game server
+# and the shared storage from this one file.
+#
+# Global defaults: the lowest-precedence tier of the per-slot layer merge
+# (see docs on stdg_plan::cascade::GlobalDefaults). Applied to every mode of
+# every game, before runner- and game-specific layers override individual
+# slots.
+#
+# The Sandbox slot is mandatory (stdg_plan::validate::MANDATORY_SLOTS) —
+# there is no unsandboxed launch mode — so every deployment's global.toml is
+# expected to carry one. It's filled by Conty (github.com/Kron4ek/Conty), a
+# single-file container runtime that brings its own userspace; a game or
+# runner can override the slot to pass `sandbox_level` (Conty's SANDBOX_LEVEL,
+# 1-3) for locked-down sessions. `conty_path` is this deployment's real,
+# already-installed Conty build — a different deployment points it elsewhere.
+# `host_dirs` binds whole host dirs outside Conty's own (/home, /tmp, /mnt,
+# /media, /run, /var, /opt); the image needs empty dirs there (conty-games
+# MOUNT_POINTS).
+# Conty runs through `unshare` when fusermount is not setuid root; set
+# STDG_CONTY_USERNS=1 or 0 to force it on or off.
+#
+# Supervision is a good fit here too: nothing about a dedicated cgroup
+# session depends on the target kind, so every launch gets one unless a
+# game explicitly overrides the Supervision slot itself.
+# `data_dir` moves Conty's overlays and NVIDIA driver copy out of
+# ~/.local/share/Conty (conty-games images only).
+# `sshfs_path` mounts `sshfs` storages (sshfs on PATH when it is missing;
+# tools/build-sshfs.sh builds a static one there).
+baseline_layers = [
+	{ id = "conty", params = { conty_path = "${launcher.cwd}/examples/conty.sh", sshfs_path = "${launcher.cwd}/examples/sshfs", host_dirs = "/goinfre,/sgoinfre", data_dir = "${storage.scratch}/conty" } },
+	{ id = "cgroup" },
+]
+
+# Caches out of the home quota; the launcher creates these dirs.
+[env]
+XDG_CACHE_HOME = "${storage.scratch}/cache/${game.id}"
+DXVK_STATE_CACHE_PATH = "${storage.scratch}/cache/${game.id}/dxvk"
+VKD3D_SHADER_CACHE_PATH = "${storage.scratch}/cache/${game.id}/vkd3d"
+
+# Env for matching machines. With an AMD card, render on it, not on the GPU drawing the desktop.
+[[host_env]]
+match = { gpu_vendor = "amd" }
+env = { DRI_PRIME = "1" }
+
+# Games with `install = { game = "..." }` come from this game server
+# (gamefetch: https://github.com/Equoo/gamefetch); `stdgames download token`
+# keeps its token.
+# Example values: point them at your own gamefetch (behind the HTTPS proxy).
+[download]
+server = "https://games.example.org/fetch"
+# token_file = "${storage.data}/download/token"
+# dir = "${storage.scratch}/games"
+# remote = "remote"   # games with `install = { ..., remote = true }` can also be
+#                     # played from this sshfs storage (`run --remote`), uninstalled
+# Installs ask LAN peers first; `stdgames download serve` shares this machine's.
+# [download.lan]
+# enabled = true
+# port = 41235
+# peers = []          # "host:port", when multicast is blocked
+
+# Named locations for `${storage.NAME}`: the first usable candidate wins
+# (writable ones are created). Change them for another environment.
+# Big, local, may be wiped: store installs, caches.
+[storage.scratch]
+candidates = ["/goinfre/${env:USER}/stdgames", "/tmp/stdgames-${env:USER}"]
+# Shared network storage, read-only: prebuilt installs.
+[storage.shared]
+candidates = ["/sgoinfre/${env:USER}/stdgames"]
+writable = false
+# Small and kept (home quota): configs, saves, logins.
+[storage.data]
+candidates = ["${env:XDG_DATA_HOME}/stdgames", "~/.local/share/stdgames"]
+warn_above_mb = 200
+# The server's games, played from it without installing them (the serverfs
+# container), each in a dir named like its `install` id: `[download] remote`
+# names it. The candidate is the mountpoint; keep it under a Conty
+# `host_dirs` entry so the game sees it.
+# Mounted read-only with sshfs: on the host when fusermount3 is setuid root
+# (kept between launches), else in the game's own namespace (for its run).
+# Example values: your Gamefs host, its sshfs port and read-only user.
+[storage.remote]
+candidates = ["/goinfre/${env:USER}/stdgames-remote", "/tmp/stdgames-${env:USER}-remote"]
+sshfs = { host = "games.example.org", port = 2222, user = "std", identity = "~/.ssh/id_ed25519" }

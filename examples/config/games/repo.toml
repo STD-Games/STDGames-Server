@@ -1,0 +1,40 @@
+# A real game from this deployment's library (/sgoinfre/stdgames/freeways),
+# used to validate the Compat/Runtime/Sandbox layers against an actual
+# installed Proton build and a real Steam client rather than a placeholder.
+# Ships its own steam_api.dll and steam_appid.txt (780210) — real Steam API,
+# no injection needed, matching [games.metadata] api.client = "steam" in
+# the previous launcher's games.toml for this same game.
+app_id = "3241660"
+target = { kind = "windows" }
+root = "${launcher.cwd}/examples/spacewar/root"
+executable = "REPO.exe"
+args = []
+
+# Sync saves with REPO's Steam Cloud around each launch (`stdgames steam login` first).
+# [saves]
+# steam_cloud = true
+
+[modes.steam]
+enabled = true
+
+[modes.steamemu]
+enabled = true
+
+[modes.onlinefix]
+enabled = true
+
+# Graphics presets per machine, written before every launch; first match wins.
+# Tune the game once on a machine, then save its files and values here with:
+#   stdgames settings capture --game repo --mode steamemu --preset rx6500
+[[settings]]
+name = "rx6500"
+match = { gpu_device = "0x743f" }
+files = [
+	{ from = "settings/repo/rx6500/SettingsData.es3", to = "<winLocalAppDataLow>/semiwork/REPO/SettingsData.es3" },
+]
+# Unity keeps the window settings in the registry.
+registry = [
+	{ key = 'HKCU\Software\semiwork\REPO', name = "Screenmanager Resolution Width_h182942802", dword = 1920 },
+	{ key = 'HKCU\Software\semiwork\REPO', name = "Screenmanager Resolution Height_h2627697771", dword = 1080 },
+	{ key = 'HKCU\Software\semiwork\REPO', name = "Screenmanager Fullscreen mode_h3630240806", dword = 1 },
+]
