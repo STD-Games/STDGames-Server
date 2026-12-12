@@ -79,3 +79,7 @@ The health check calls `GET /healthz` with busybox `wget`.
 - [Serving launcher configs](docs/config.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE).

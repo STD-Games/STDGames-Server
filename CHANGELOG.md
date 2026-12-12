@@ -4,6 +4,7 @@
 
 ### Added
 
+- `LICENSE`: the project is free software under the GNU GPL v3 (`GPL-3.0-only`).
 - Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
   trixie-slim runtime, non-root uid 10001, volumes `/data/resources` and
   `/data/config`, health check on `/healthz`) and `.dockerignore`. CI builds it
