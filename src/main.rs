@@ -1,72 +1,54 @@
-use axum::{
-    Router,
-    extract::State,
-    response::Json,
-    routing::{get_service, post},
-    serve,
-};
-use std::collections::HashMap;
-use std::sync::Arc;
+//! `stdgames-server`: reads its settings, then serves the metadata API and CDN.
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use anyhow::Context;
+use clap::Parser;
+use stdgames_server::clients::{ApiClients, Credentials};
+use stdgames_server::{AppState, router};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
-use tower_http::services::ServeDir;
-use tower_http::cors::{CorsLayer, Any};
-use tracing::{Level, error, info};
+use tracing::info;
+use tracing_subscriber::EnvFilter;
 
-mod clients;
-use crate::clients::{ApiClient, GameMetadata};
-
-#[derive(Clone)]
-struct AppState {
-    clients: Arc<Mutex<clients::ApiClients>>,
+/// Serves game metadata and images to the launcher.
+///
+/// API keys are read from the environment only: `IGDB_ID`, `IGDB_SECRET`, `STEAM_KEY`.
+#[derive(Debug, Parser)]
+#[command(version, about)]
+struct Args {
+    /// Address to listen on.
+    #[arg(long, env = "STDG_SERVER_LISTEN", default_value = "0.0.0.0:3000")]
+    listen: SocketAddr,
+    /// Directory where images and `data.json` files are cached, served at `/cdn/`.
+    #[arg(long, env = "STDG_SERVER_RESOURCES", default_value = "resources")]
+    resources: PathBuf,
+    /// Steam language of the returned texts (English is the fallback).
+    #[arg(long, env = "STDG_SERVER_LANG", default_value = "french")]
+    lang: String,
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
-        .with_max_level(Level::DEBUG)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
         .init();
+    let args = Args::parse();
 
-    let clients = Arc::new(Mutex::new(
-        clients::ApiClients::new("resources")
-            .await
-            .expect("Failed to initialize API clients"),
-    ));
-    let app_state = AppState { clients };
+    let credentials = Credentials::from_env().context("reading API keys")?;
+    let clients = ApiClients::new(&args.resources, credentials, &args.lang)
+        .context("building HTTP clients")?;
+    let app = router(AppState::new(clients, args.lang), &args.resources);
 
-    let cors = CorsLayer::new()
-    .allow_origin(Any)
-    .allow_methods(Any)
-    .allow_headers(Any);
-
-    let static_files = get_service(ServeDir::new("resources"));
-
-    let app = Router::new()
-        .nest_service("/cdn/", static_files)
-        .route("/api/data", post(api_data))
-        .with_state(app_state)
-        .layer(cors);
-
-    info!("Server running on port 3000");
-    let listener = TcpListener::bind("0.0.0.0:3000").await.unwrap();
-
-    serve(listener, app).await.unwrap();
-}
-
-async fn api_data(
-    State(state): State<AppState>,
-    Json(body): Json<HashMap<String, ApiClient>>,
-) -> Json<HashMap<String, GameMetadata>> {
-    info!("Received API data request with {} clients", body.len());
-
-    let mut metadata = HashMap::new();
-
-    for (name, client) in body {
-        let mut clients = state.clients.lock().await;
-        if let Some(data) = clients.fetch_game_metadata(client, "french").await {
-            metadata.insert(name, data);
-        }
-    }
-
-    Json(metadata)
+    let listener = TcpListener::bind(args.listen)
+        .await
+        .with_context(|| format!("binding {}", args.listen))?;
+    info!(
+        "listening on {}, serving {}",
+        args.listen,
+        args.resources.display()
+    );
+    axum::serve(listener, app).await.context("serving HTTP")
 }

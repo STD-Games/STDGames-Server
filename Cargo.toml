@@ -1,20 +1,57 @@
 [package]
 name = "stdgames-server"
+description = "Fetches game metadata from Steam and IGDB, caches it and serves the images to the STDGames launcher."
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89.0"
+publish = false
+
+[[bin]]
+name = "stdgames-server"
+path = "src/main.rs"
+
+[features]
+default = ["youtube"]
+# Download IGDB trailers from YouTube. Off = no IGDB movies, and none of
+# rusty_ytdl's dependencies (see deny.toml for why that matters).
+youtube = ["dep:rusty_ytdl"]
 
 [dependencies]
 anyhow = "1.0.100"
 axum = "0.8.6"
-reqwest = { version = "0.12.24", features = ["json"] }
-rusty_ytdl = "0.7.4"
+clap = { version = "4", features = ["derive", "env"] }
+reqwest = { version = "0.12.24", default-features = false, features = ["json", "rustls-tls"] }
+rusty_ytdl = { version = "0.7.4", default-features = false, features = ["rustls-tls"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
+thiserror = "2"
 tokio = { version = "1.48.0", features = ["full"] }
 tower-http = { version = "0.6", features = ["fs", "cors"] }
 tracing = "0.1.41"
-tracing-subscriber = "0.3.20"
+tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "ansi", "std", "env-filter"] }
 
-[[bin]]
-name = "server"
-path = "src/main.rs"
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
