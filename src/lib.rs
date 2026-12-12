@@ -1,8 +1,10 @@
 //! Metadata and CDN server for the `STDGames` launcher.
 //!
-//! The launcher posts the games it shows; the server fetches their metadata
-//! from Steam or IGDB, downloads the images into a resources dir, caches the
-//! result as `data.json` and serves the files under `/cdn/`.
+//! The launcher asks for the games it shows (`GET /v1/metadata/<client>/<id>`);
+//! the server fetches their metadata from Steam or IGDB, downloads the images
+//! into a resources dir, caches the result as `data.json` and serves the files
+//! under `/cdn/`. With a config dir ([`config`]), it also serves the
+//! launcher's configs under `/v1/config/`.
 //!
 //! # Example
 //!
@@ -12,10 +14,10 @@
 //!
 //! let credentials = Credentials::new("igdb-id", "igdb-secret", "steam-key");
 //! // No network call here: IGDB logs in on the first request.
-//! let clients = ApiClients::new("resources", credentials, "french")?;
-//! let app = router(AppState::new(clients, "french"), "resources".as_ref());
+//! let clients = ApiClients::new("resources", credentials, "french".parse()?)?;
+//! let app = router(AppState::new(clients), "resources".as_ref());
 //! # drop(app);
-//! # Ok::<(), stdgames_server::clients::ClientError>(())
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! # Features
@@ -28,42 +30,65 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::State;
-use axum::response::Json;
-use axum::routing::post;
-use tokio::sync::Mutex;
+use axum::extract::{Path as UrlPath, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{get, post};
+use serde::Deserialize;
+use serde_json::json;
+use tokio::task::JoinSet;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
 pub mod clients;
+pub mod config;
+mod locks;
+pub mod remote;
 
-use crate::clients::{ApiClient, ApiClients, ErrorChain, GameMetadata};
+use crate::clients::{
+    ApiClient, ApiClients, ClientError, ErrorChain, GameId, GameMetadata, InvalidLang, Lang,
+};
+use crate::config::{ConfigStore, IndexBody, check_path, content_type};
+use crate::remote::RemoteMetadata;
 
 /// Shared state of the HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
-    // TODO(PLAN.md phase 2): lock per (client, id), not around every request's I/O.
-    clients: Arc<Mutex<ApiClients>>,
-    lang: Arc<str>,
+    clients: Arc<ApiClients>,
+    config: Option<ConfigStore>,
 }
 
 impl AppState {
-    /// Wraps the clients; `lang` is the language of the returned texts.
-    pub fn new(clients: ApiClients, lang: impl Into<Arc<str>>) -> Self {
+    /// Wraps the clients, with no config dir.
+    pub fn new(clients: ApiClients) -> Self {
         Self {
-            clients: Arc::new(Mutex::new(clients)),
-            lang: lang.into(),
+            clients: Arc::new(clients),
+            config: None,
         }
+    }
+
+    /// Serves the configs of `store` under `/v1/config/`.
+    #[must_use]
+    pub fn with_config(mut self, store: ConfigStore) -> Self {
+        self.config = Some(store);
+        self
     }
 }
 
 /// Builds the HTTP router.
 ///
-/// - `POST /v1/data`: metadata for a set of games.
+/// - `GET /v1/metadata/<client>/<id>?lang=<lang>`: one game's
+///   [`RemoteMetadata`], images as `/cdn/` URLs.
+/// - `POST /v1/data`: legacy, metadata for a set of games with images as
+///   indices into a list of file paths.
 /// - `POST /api/data`: deprecated alias of `/v1/data`, kept for old clients;
-///   it will be removed once the launcher uses `/v1/`.
+///   it will be removed once the launcher uses `/v1/metadata`.
+/// - `GET /v1/config/index`: the config files with their SHA-256 and size.
+/// - `GET /v1/config/files/<path>`: one config file, `ETag` = its SHA-256.
+///   Both config routes answer `404` when the state has no config dir.
 /// - `GET /cdn/<path>`: files under `resources`.
+/// - `GET /healthz`: `ok`, for container health checks.
 pub fn router(state: AppState, resources: &Path) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -72,35 +97,259 @@ pub fn router(state: AppState, resources: &Path) -> Router {
 
     Router::new()
         .nest_service("/cdn/", ServeDir::new(resources))
+        .route("/v1/metadata/{client}/{id}", get(metadata))
+        .route("/v1/config/index", get(config_index))
+        .route("/v1/config/files/{*path}", get(config_file))
         .route("/v1/data", post(data))
         .route("/api/data", post(data))
+        .route("/healthz", get(healthz))
         .with_state(state)
         .layer(cors)
 }
 
+/// Query of `GET /v1/metadata/...`.
+#[derive(Debug, Deserialize)]
+struct MetadataQuery {
+    /// Steam language; the server's default when absent.
+    lang: Option<String>,
+}
+
+/// Returns one game's metadata with `/cdn/` URLs.
+async fn metadata(
+    State(state): State<AppState>,
+    UrlPath((client, id)): UrlPath<(String, String)>,
+    Query(query): Query<MetadataQuery>,
+) -> Result<Json<RemoteMetadata>, ApiError> {
+    let game = GameId {
+        client: client.parse()?,
+        id: id
+            .parse()
+            .map_err(|_| ApiError::BadRequest(format!("invalid game id `{id}`")))?,
+    };
+    let lang = query.lang.as_deref().map(str::parse::<Lang>).transpose()?;
+    let lang = lang
+        .as_ref()
+        .unwrap_or_else(|| state.clients.default_lang());
+    let metadata = state.clients.fetch_game_metadata(game, lang).await?;
+    Ok(Json(RemoteMetadata::new(game, metadata)))
+}
+
+/// The config store, or `404` when the server has no config dir.
+fn config_store(state: &AppState) -> Result<&ConfigStore, ApiError> {
+    state
+        .config
+        .as_ref()
+        .ok_or_else(|| ApiError::NotFound("no config dir".to_owned()))
+}
+
+/// Lists the config files.
+async fn config_index(State(state): State<AppState>) -> Result<Json<IndexBody>, ApiError> {
+    let index = config_store(&state)?.index();
+    Ok(Json(IndexBody::from(index.as_ref())))
+}
+
+/// Serves one config file listed in the index.
+async fn config_file(
+    State(state): State<AppState>,
+    UrlPath(path): UrlPath<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let store = config_store(&state)?;
+    check_path(&path).map_err(|e| ApiError::BadRequest(format!("{e}: `{path}`")))?;
+    let file = store
+        .read(&path)
+        .await
+        .map_err(|e| {
+            warn!(error = %ErrorChain(&e), "config file read failed");
+            ApiError::Internal("cannot read the config file".to_owned())
+        })?
+        .ok_or_else(|| ApiError::NotFound(format!("no config file `{path}`")))?;
+
+    let etag = format!("\"{}\"", file.sha256);
+    let etag_header =
+        HeaderValue::from_str(&etag).map_err(|_| ApiError::Internal("invalid etag".to_owned()))?;
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if if_none_match(&headers, &file.sha256) {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, etag_header), cache],
+        )
+            .into_response());
+    }
+    Ok((
+        [
+            (header::ETAG, etag_header),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(content_type(&path)),
+            ),
+            cache,
+        ],
+        file.bytes,
+    )
+        .into_response())
+}
+
+/// Whether `If-None-Match` lists the tag of `sha256` (or is `*`). Weak
+/// tags (`W/"..."`) match too, as RFC 9110 asks for this header.
+fn if_none_match(headers: &HeaderMap, sha256: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|tag| {
+            tag == "*"
+                || tag
+                    .trim_start_matches("W/")
+                    .strip_prefix('"')
+                    .and_then(|t| t.strip_suffix('"'))
+                    == Some(sha256)
+        })
+}
+
+/// An error answered as `{"error": "<message>"}` with a matching status.
+#[derive(Debug)]
+enum ApiError {
+    /// The request itself is wrong.
+    BadRequest(String),
+    /// Nothing to serve at this path.
+    NotFound(String),
+    /// The server failed; the cause is already logged.
+    Internal(String),
+    /// Fetching the game failed.
+    Client(ClientError),
+}
+
+impl From<ClientError> for ApiError {
+    fn from(e: ClientError) -> Self {
+        Self::Client(e)
+    }
+}
+
+impl From<InvalidLang> for ApiError {
+    fn from(e: InvalidLang) -> Self {
+        Self::BadRequest(e.to_string())
+    }
+}
+
+impl ApiError {
+    fn status(&self) -> StatusCode {
+        let e = match self {
+            Self::BadRequest(_) => return StatusCode::BAD_REQUEST,
+            Self::NotFound(_) => return StatusCode::NOT_FOUND,
+            Self::Internal(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Client(e) => e,
+        };
+        match e {
+            ClientError::UnknownClient(_) => StatusCode::BAD_REQUEST,
+            ClientError::NotFound(_) => StatusCode::NOT_FOUND,
+            ClientError::Api(_) | ClientError::HttpStatus { .. } | ClientError::Http(_) => {
+                StatusCode::BAD_GATEWAY
+            }
+            #[cfg(feature = "youtube")]
+            ClientError::Youtube(_) => StatusCode::BAD_GATEWAY,
+            ClientError::MissingEnv(_)
+            | ClientError::NoParent(_)
+            | ClientError::Io(_)
+            | ClientError::Json(_)
+            | ClientError::Join(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        // Only the top-level message goes out; the whole chain is logged.
+        let message = match &self {
+            Self::BadRequest(message) | Self::NotFound(message) | Self::Internal(message) => {
+                message.clone()
+            }
+            Self::Client(e) => {
+                if status.is_server_error() {
+                    warn!(error = %ErrorChain(e), "metadata fetch failed");
+                }
+                e.to_string()
+            }
+        };
+        (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
 /// Returns the metadata of each requested game, keyed like the request.
-/// Games that fail are logged and left out.
+/// Games are fetched in parallel; those that fail are logged and left out.
 async fn data(
     State(state): State<AppState>,
     Json(body): Json<HashMap<String, ApiClient>>,
 ) -> Json<HashMap<String, GameMetadata>> {
     info!("data request for {} games", body.len());
 
-    let mut metadata = HashMap::new();
+    // Dropping the set (client gone) aborts the fetches; the cache stays
+    // consistent since `data.json` is written last, in one rename.
+    let mut tasks = JoinSet::new();
     for (name, client) in body {
-        let mut clients = state.clients.lock().await;
-        match clients.fetch_game_metadata(&client, &state.lang).await {
-            Ok(data) => {
+        let state = state.clone();
+        tasks.spawn(async move {
+            let fetched = match client.game_id() {
+                Ok(game) => {
+                    let lang = state.clients.default_lang();
+                    state.clients.fetch_game_metadata(game, lang).await
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = &fetched {
+                warn!(
+                    game = %name,
+                    client = %client.client,
+                    id = client.id,
+                    error = %ErrorChain(e),
+                    "metadata fetch failed"
+                );
+            }
+            (name, fetched.ok())
+        });
+    }
+
+    let mut metadata = HashMap::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((name, Some(data))) => {
                 metadata.insert(name, data);
             }
-            Err(e) => warn!(
-                game = %name,
-                client = %client.client,
-                id = client.id,
-                error = %ErrorChain(&e),
-                "metadata fetch failed"
-            ),
+            // Already logged by the task.
+            Ok((_, None)) => {}
+            Err(e) => warn!(error = %ErrorChain(&e), "metadata task failed"),
         }
     }
     Json(metadata)
+}
+
+/// Liveness probe: answers as long as the server serves requests.
+async fn healthz() -> &'static str {
+    "ok"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_map_to_statuses() {
+        let status = |e: ClientError| ApiError::from(e).status();
+        assert_eq!(status(ClientError::NotFound(1)), StatusCode::NOT_FOUND);
+        assert_eq!(
+            status(ClientError::UnknownClient("epic".to_owned())),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status(ClientError::Api("odd".to_owned())),
+            StatusCode::BAD_GATEWAY
+        );
+        assert_eq!(
+            status(ClientError::Io(std::io::ErrorKind::Other.into())),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
 }

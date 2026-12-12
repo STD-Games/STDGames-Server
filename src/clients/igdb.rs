@@ -4,7 +4,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use tracing::debug;
+use tokio::sync::Mutex;
+use tracing::{debug, info};
 
 use crate::clients::{ClientError, GameAssetList, GameMetadata};
 
@@ -79,19 +80,26 @@ struct IgdbGameInfos {
     websites: Option<Vec<IgdbWebsite>>,
 }
 
-/// IGDB client. Logs in to Twitch on first use, not at construction.
+/// IGDB client. Logs in to Twitch on first use, not at construction, and
+/// again when IGDB rejects the token.
 pub(crate) struct IgdbClient {
     http: reqwest::Client,
     client_id: String,
     client_secret: String,
-    bearer_token: Option<String>,
+    /// Held during a login on purpose: concurrent requests wait for that one
+    /// login instead of each starting their own. Nothing else takes it.
+    bearer_token: Mutex<Option<String>>,
 }
 
 impl std::fmt::Debug for IgdbClient {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IgdbClient")
             .field("client_id", &self.client_id)
-            .field("logged_in", &self.bearer_token.is_some())
+            // `None` while a login is running.
+            .field(
+                "logged_in",
+                &self.bearer_token.try_lock().ok().map(|t| t.is_some()),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -102,15 +110,17 @@ impl IgdbClient {
             http,
             client_id,
             client_secret,
-            bearer_token: None,
+            bearer_token: Mutex::new(None),
         }
     }
 
     /// Returns the bearer token, logging in first if needed.
-    async fn token(&mut self) -> Result<String, ClientError> {
-        if let Some(token) = &self.bearer_token {
+    async fn token(&self) -> Result<String, ClientError> {
+        let mut bearer_token = self.bearer_token.lock().await;
+        if let Some(token) = &*bearer_token {
             return Ok(token.clone());
         }
+        info!("logging in to IGDB");
         // The URL holds the client secret: keep it out of errors, which get logged.
         let token = async {
             self.http
@@ -129,12 +139,21 @@ impl IgdbClient {
         .await
         .map_err(reqwest::Error::without_url)?
         .access_token;
-        self.bearer_token = Some(token.clone());
+        *bearer_token = Some(token.clone());
         Ok(token)
     }
 
+    /// Forgets `rejected`, so the next [`Self::token`] logs in again. A token
+    /// another request already replaced is kept.
+    async fn forget_token(&self, rejected: &str) {
+        let mut bearer_token = self.bearer_token.lock().await;
+        if bearer_token.as_deref() == Some(rejected) {
+            *bearer_token = None;
+        }
+    }
+
     async fn multiquery<T: DeserializeOwned>(
-        &mut self,
+        &self,
         fields: &[&str],
         game: u32,
     ) -> Result<Vec<T>, ClientError> {
@@ -143,25 +162,32 @@ impl IgdbClient {
             fields.join(", "),
         );
         debug!("query: {query}");
-        let token = self.token().await?;
-        let body = self
-            .http
-            .post("https://api.igdb.com/v4/multiquery")
-            .header("Accept", "application/json")
-            .header("Client-ID", &self.client_id)
-            .bearer_auth(token)
-            .body(query)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        parse_multiquery(&body)
+        let mut retried = false;
+        loop {
+            let token = self.token().await?;
+            let response = self
+                .http
+                .post("https://api.igdb.com/v4/multiquery")
+                .header("Accept", "application/json")
+                .header("Client-ID", &self.client_id)
+                .bearer_auth(&token)
+                .body(query.clone())
+                .send()
+                .await?;
+            // An expired token: log in again, once.
+            if response.status() == reqwest::StatusCode::UNAUTHORIZED && !retried {
+                self.forget_token(&token).await;
+                retried = true;
+                continue;
+            }
+            let body = response.error_for_status()?.text().await?;
+            return parse_multiquery(&body);
+        }
     }
 
     /// Fetches a game and maps it to metadata. Assets are listed, not downloaded.
     pub(crate) async fn fetch_metadata(
-        &mut self,
+        &self,
         game_dir: &Path,
         game: u32,
     ) -> Result<(GameMetadata, GameAssetList), ClientError> {
@@ -247,6 +273,7 @@ fn build_metadata(game_dir: &Path, data: IgdbGameInfos) -> (GameMetadata, GameAs
         logo: None,
         hero,
         cover,
+        header: None,
         description: data.summary,
         short_description: None,
         screenshots,

@@ -1,0 +1,46 @@
+# Eden (eden-emu.dev, yuzu's successor), a Switch emulator, as a client: start
+# it alone with `stdgames client start eden`, or launch a Switch game (target
+# { kind = "rom", value = "switch" }) through examples/emulators/eden.toml.
+# Eden comes with the Conty image (built from the AUR, so it uses the image's
+# Mesa); its home and shader caches are in scratch space.
+#
+# Keys and firmware, dumped from a Switch you own, go once on shared storage:
+#   ${storage.shared}/switch/keys/      prod.keys, title.keys
+#   ${storage.shared}/switch/firmware/  the firmware's .nca files
+target = { kind = "native-linux" }
+root = "${storage.scratch}/clients/eden"
+executable = "/usr/bin/eden"
+args = []
+
+# Its own home, so its data is kept apart: ~/.config/eden, ~/.local/share/eden.
+[env]
+HOME = "${game.root}/home"
+XDG_CONFIG_HOME = "${game.root}/home/.config"
+XDG_DATA_HOME = "${game.root}/home/.local/share"
+XDG_CACHE_HOME = "${game.root}/home/.cache"
+
+[saves]
+game_dir = "direct"
+# Shared, read-only; skipped when missing.
+overlays = [
+	{ path = "${game.root}/home/.local/share/eden/keys", lower = "${storage.shared}/switch/keys" },
+	{ path = "${game.root}/home/.local/share/eden/nand/system/Contents/registered", lower = "${storage.shared}/switch/firmware" },
+]
+
+[client]
+running = { process = "/usr/bin/eden" }
+# It does not create its config dir itself, so its settings would not save.
+setup = { creates = "${game.root}/home/.config/eden", command = ["mkdir", "-p", "${game.root}/home/.config/eden"] }
+
+# Settings, controller profiles, user accounts and every game's saves (kept in
+# the emulator's NAND, not next to the game file).
+[persist]
+dir = "${game.root}/home"
+paths = [
+	".config/eden",
+	".local/share/eden/nand/user/save",
+	".local/share/eden/nand/system/save",
+]
+
+[modes.default]
+enabled = true

@@ -1,0 +1,31 @@
+# mGBA (mgba.io), a Game Boy / Advance emulator, as a client: start it alone
+# with `stdgames client start mgba`, or launch a ROM game (target
+# { kind = "rom", value = "gba" }) and examples/emulators/mgba.toml runs it with
+# this program, env and kept files. mGBA comes with the Conty image
+# (mgba-qt); its home is in scratch space.
+target = { kind = "native-linux" }
+root = "${storage.scratch}/clients/mgba"
+executable = "/usr/bin/mgba-qt"
+args = []
+
+# Its own home, so its config is kept apart and saved by [persist].
+[env]
+HOME = "${game.root}/home"
+XDG_CONFIG_HOME = "${game.root}/home/.config"
+XDG_CACHE_HOME = "${game.root}/home/.cache"
+
+[saves]
+game_dir = "direct"
+
+[client]
+running = { process = "/usr/bin/mgba-qt" }
+
+# Settings, key bindings, and BIOS files put in ~/.config/mgba/bios (point
+# mGBA's BIOS setting there). Saves are written next to the ROM: they go to
+# the game's save profile.
+[persist]
+dir = "${game.root}/home"
+paths = [".config/mgba/config.ini", ".config/mgba/qt.ini", ".config/mgba/bios"]
+
+[modes.default]
+enabled = true

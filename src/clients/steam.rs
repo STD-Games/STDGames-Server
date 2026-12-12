@@ -6,7 +6,8 @@ use std::path::Path;
 use serde::Deserialize;
 use tracing::debug;
 
-use crate::clients::{ClientError, GameAssetList, GameMetadata};
+use crate::clients::ids::ENGLISH;
+use crate::clients::{ClientError, GameAssetList, GameMetadata, Lang};
 
 /// Steam accounts known to own many games, used to look up icon hashes: the
 /// owned-games API is the only one that returns them.
@@ -76,17 +77,11 @@ struct OwnedGame {
 pub(crate) struct SteamClient {
     http: reqwest::Client,
     api_key: String,
-    /// Languages fetched for each game, preferred first.
-    languages: Vec<String>,
 }
 
 impl SteamClient {
-    pub(crate) fn new(http: reqwest::Client, api_key: String, languages: Vec<String>) -> Self {
-        Self {
-            http,
-            api_key,
-            languages,
-        }
+    pub(crate) fn new(http: reqwest::Client, api_key: String) -> Self {
+        Self { http, api_key }
     }
 
     async fn try_get_icon(&self, app_id: u32, user_id: u64) -> Result<Option<String>, ClientError> {
@@ -136,21 +131,26 @@ impl SteamClient {
         parse_app_details(response, app_id)
     }
 
-    /// Fetches a game in every configured language and maps it to metadata.
-    /// Assets are listed, not downloaded.
+    /// Fetches a game in `lang` and in English (the fallback for missing
+    /// texts) and maps it to metadata. Assets are listed, not downloaded.
     pub(crate) async fn fetch_metadata(
         &self,
         game_dir: &Path,
         app_id: u32,
-        lang: &str,
+        lang: &Lang,
     ) -> Result<(GameMetadata, GameAssetList), ClientError> {
+        let lang = lang.as_str();
         let mut by_lang = HashMap::new();
-        for language in &self.languages {
-            by_lang.insert(language.clone(), self.app_details(app_id, language).await?);
+        for language in [lang, ENGLISH] {
+            if !by_lang.contains_key(language) {
+                by_lang.insert(
+                    language.to_owned(),
+                    self.app_details(app_id, language).await?,
+                );
+            }
         }
         let icon = self.search_icon(app_id).await?;
-        let preferred = self.languages.first().map_or("english", String::as_str);
-        build_metadata(game_dir, app_id, &by_lang, preferred, lang, icon)
+        build_metadata(game_dir, app_id, &by_lang, lang, lang, icon)
     }
 }
 
@@ -204,6 +204,7 @@ fn build_metadata(
         cdn_url(app_id, "library_600x900.jpg"),
         game_dir.join("library_600x900.jpg"),
     );
+    let header = assets.add_asset(cdn_url(app_id, "header.jpg"), game_dir.join("header.jpg"));
 
     let screenshots: Vec<usize> = media
         .screenshots
@@ -262,6 +263,7 @@ fn build_metadata(
         logo: Some(logo),
         hero: Some(hero),
         cover: Some(cover),
+        header: Some(header),
         description: text.detailed_description.clone(),
         short_description: text.short_description.clone(),
         screenshots: non_empty(screenshots),
@@ -321,9 +323,10 @@ mod tests {
         assert_eq!(meta.logo, Some(1));
         assert_eq!(meta.hero, Some(2));
         assert_eq!(meta.cover, Some(3));
-        assert_eq!(meta.screenshots, Some(vec![4, 5]));
-        assert_eq!(meta.movies, Some(vec![6]));
-        assert_eq!(meta.movies_thumbnails, Some(vec![7]));
+        assert_eq!(meta.header, Some(4));
+        assert_eq!(meta.screenshots, Some(vec![5, 6]));
+        assert_eq!(meta.movies, Some(vec![7]));
+        assert_eq!(meta.movies_thumbnails, Some(vec![8]));
         assert_eq!(
             meta.assets,
             vec![
@@ -331,6 +334,7 @@ mod tests {
                 "resources/steam/413150/logo.png",
                 "resources/steam/413150/library_hero.jpg",
                 "resources/steam/413150/library_600x900.jpg",
+                "resources/steam/413150/header.jpg",
                 "resources/steam/413150/screenshot_0.jpg",
                 "resources/steam/413150/screenshot_1.jpg",
                 "resources/steam/413150/movie_0.mp4",
@@ -342,7 +346,11 @@ mod tests {
             "https://media.steampowered.com/steamcommunity/public/images/apps/413150/abc123.jpg"
         );
         assert_eq!(
-            assets.assets[6].url,
+            assets.assets[4].url,
+            "https://cdn.akamai.steamstatic.com/steam/apps/413150/header.jpg"
+        );
+        assert_eq!(
+            assets.assets[7].url,
             "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
         );
     }

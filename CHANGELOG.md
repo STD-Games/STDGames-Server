@@ -8,6 +8,26 @@
   trixie-slim runtime, non-root uid 10001, volumes `/data/resources` and
   `/data/config`, health check on `/healthz`) and `.dockerignore`. CI builds it
   on every push and PR and pushes `v*` tags to `ghcr.io/std-games/stdgames-server`.
+- `--config-dir` (`STDG_SERVER_CONFIG_DIR`): serves the launcher's configs
+  (`games/`, `clients/`, `defaults/`, `emulators/`) with `GET /v1/config/index` (path,
+  SHA-256 and size of each file, plus a `generation`) and
+  `GET /v1/config/files/<path>` (`ETag` = SHA-256, `304` on `If-None-Match`).
+  Only indexed files are served; `..`, absolute paths, `\` and empty segments
+  get `400`; hidden, temp and escaping-symlink files are never listed. The dir
+  is rescanned every 2 s, so edits need no restart. Without it, both routes
+  answer `404`. See `docs/config.md`.
+- `examples/config/`: an example config dir, whose `defaults/global.toml`
+  names the game server (`[download] server`) and the sshfs storage
+  (`[storage.remote]`).
+- Graceful shutdown on Ctrl-C and `SIGTERM`.
+- `GET /v1/metadata/<client>/<id>?lang=<lang>`: one game, with images and
+  movies as `/cdn/` URLs. JSON errors: `400` for a bad client, id or lang,
+  `404` for a game Steam or IGDB doesn't know, `502` for upstream failures.
+  A Steam game asked in another language than `--lang` is cached as
+  `data.<lang>.json`.
+- `GET /healthz`, answering `ok`, for container health checks.
+- Steam games also download `header.jpg` (`header` in both routes; left out of
+  `POST /v1/data` answers when absent, so old caches answer the same).
 - `POST /v1/data`, the versioned path of the metadata route.
 - Settings through flags with env fallbacks: `--listen` (`STDG_SERVER_LISTEN`),
   `--resources` (`STDG_SERVER_RESOURCES`) and `--lang` (`STDG_SERVER_LANG`).
@@ -25,6 +45,13 @@
 
 ### Changed
 
+- Requests no longer wait for each other: a lock per game replaces the global
+  lock held across network calls, so different games are fetched in parallel
+  (also within one `POST /v1/data`) and concurrent requests for the same game
+  fetch it once. `data.json` is written through a rename, never half-written.
+- An expired IGDB token is renewed once when IGDB answers `401`, instead of
+  failing every IGDB request until a restart.
+- `--lang` must be letters only; anything else stops the server at startup.
 - The binary is now `stdgames-server` (was `server`).
 - A missing `IGDB_ID`, `IGDB_SECRET` or `STEAM_KEY` stops the server at startup
   with an error naming every missing variable, instead of a panic.
@@ -40,5 +67,6 @@
 
 ### Deprecated
 
-- `POST /api/data`: use `POST /v1/data`. The old path will be removed once the
-  launcher has moved.
+- `POST /api/data`: use `GET /v1/metadata/...`. The old path will be removed
+  once the launcher has moved.
+- `POST /v1/data` is legacy: new launchers use `GET /v1/metadata/...`.
