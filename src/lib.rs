@@ -3,7 +3,8 @@
 //! The launcher asks for the games it shows (`GET /v1/metadata/<client>/<id>`);
 //! the server fetches their metadata from Steam or IGDB, downloads the images
 //! into a resources dir, caches the result as `data.json` and serves the files
-//! under `/cdn/`.
+//! under `/cdn/`. With a config dir ([`config`]), it also serves the
+//! launcher's configs under `/v1/config/`.
 //!
 //! # Example
 //!
@@ -30,7 +31,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use serde::Deserialize;
@@ -41,26 +42,37 @@ use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
 pub mod clients;
+pub mod config;
 mod locks;
 pub mod remote;
 
 use crate::clients::{
     ApiClient, ApiClients, ClientError, ErrorChain, GameId, GameMetadata, InvalidLang, Lang,
 };
+use crate::config::{ConfigStore, IndexBody, check_path, content_type};
 use crate::remote::RemoteMetadata;
 
 /// Shared state of the HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
     clients: Arc<ApiClients>,
+    config: Option<ConfigStore>,
 }
 
 impl AppState {
-    /// Wraps the clients.
+    /// Wraps the clients, with no config dir.
     pub fn new(clients: ApiClients) -> Self {
         Self {
             clients: Arc::new(clients),
+            config: None,
         }
+    }
+
+    /// Serves the configs of `store` under `/v1/config/`.
+    #[must_use]
+    pub fn with_config(mut self, store: ConfigStore) -> Self {
+        self.config = Some(store);
+        self
     }
 }
 
@@ -72,6 +84,9 @@ impl AppState {
 ///   indices into a list of file paths.
 /// - `POST /api/data`: deprecated alias of `/v1/data`, kept for old clients;
 ///   it will be removed once the launcher uses `/v1/metadata`.
+/// - `GET /v1/config/index`: the config files with their SHA-256 and size.
+/// - `GET /v1/config/files/<path>`: one config file, `ETag` = its SHA-256.
+///   Both config routes answer `404` when the state has no config dir.
 /// - `GET /cdn/<path>`: files under `resources`.
 /// - `GET /healthz`: `ok`, for container health checks.
 pub fn router(state: AppState, resources: &Path) -> Router {
@@ -83,6 +98,8 @@ pub fn router(state: AppState, resources: &Path) -> Router {
     Router::new()
         .nest_service("/cdn/", ServeDir::new(resources))
         .route("/v1/metadata/{client}/{id}", get(metadata))
+        .route("/v1/config/index", get(config_index))
+        .route("/v1/config/files/{*path}", get(config_file))
         .route("/v1/data", post(data))
         .route("/api/data", post(data))
         .route("/healthz", get(healthz))
@@ -117,11 +134,90 @@ async fn metadata(
     Ok(Json(RemoteMetadata::new(game, metadata)))
 }
 
+/// The config store, or `404` when the server has no config dir.
+fn config_store(state: &AppState) -> Result<&ConfigStore, ApiError> {
+    state
+        .config
+        .as_ref()
+        .ok_or_else(|| ApiError::NotFound("no config dir".to_owned()))
+}
+
+/// Lists the config files.
+async fn config_index(State(state): State<AppState>) -> Result<Json<IndexBody>, ApiError> {
+    let index = config_store(&state)?.index();
+    Ok(Json(IndexBody::from(index.as_ref())))
+}
+
+/// Serves one config file listed in the index.
+async fn config_file(
+    State(state): State<AppState>,
+    UrlPath(path): UrlPath<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let store = config_store(&state)?;
+    check_path(&path).map_err(|e| ApiError::BadRequest(format!("{e}: `{path}`")))?;
+    let file = store
+        .read(&path)
+        .await
+        .map_err(|e| {
+            warn!(error = %ErrorChain(&e), "config file read failed");
+            ApiError::Internal("cannot read the config file".to_owned())
+        })?
+        .ok_or_else(|| ApiError::NotFound(format!("no config file `{path}`")))?;
+
+    let etag = format!("\"{}\"", file.sha256);
+    let etag_header =
+        HeaderValue::from_str(&etag).map_err(|_| ApiError::Internal("invalid etag".to_owned()))?;
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if if_none_match(&headers, &file.sha256) {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, etag_header), cache],
+        )
+            .into_response());
+    }
+    Ok((
+        [
+            (header::ETAG, etag_header),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(content_type(&path)),
+            ),
+            cache,
+        ],
+        file.bytes,
+    )
+        .into_response())
+}
+
+/// Whether `If-None-Match` lists the tag of `sha256` (or is `*`). Weak
+/// tags (`W/"..."`) match too, as RFC 9110 asks for this header.
+fn if_none_match(headers: &HeaderMap, sha256: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|tag| {
+            tag == "*"
+                || tag
+                    .trim_start_matches("W/")
+                    .strip_prefix('"')
+                    .and_then(|t| t.strip_suffix('"'))
+                    == Some(sha256)
+        })
+}
+
 /// An error answered as `{"error": "<message>"}` with a matching status.
 #[derive(Debug)]
 enum ApiError {
     /// The request itself is wrong.
     BadRequest(String),
+    /// Nothing to serve at this path.
+    NotFound(String),
+    /// The server failed; the cause is already logged.
+    Internal(String),
     /// Fetching the game failed.
     Client(ClientError),
 }
@@ -140,8 +236,11 @@ impl From<InvalidLang> for ApiError {
 
 impl ApiError {
     fn status(&self) -> StatusCode {
-        let Self::Client(e) = self else {
-            return StatusCode::BAD_REQUEST;
+        let e = match self {
+            Self::BadRequest(_) => return StatusCode::BAD_REQUEST,
+            Self::NotFound(_) => return StatusCode::NOT_FOUND,
+            Self::Internal(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Client(e) => e,
         };
         match e {
             ClientError::UnknownClient(_) => StatusCode::BAD_REQUEST,
@@ -165,7 +264,9 @@ impl IntoResponse for ApiError {
         let status = self.status();
         // Only the top-level message goes out; the whole chain is logged.
         let message = match &self {
-            Self::BadRequest(message) => message.clone(),
+            Self::BadRequest(message) | Self::NotFound(message) | Self::Internal(message) => {
+                message.clone()
+            }
             Self::Client(e) => {
                 if status.is_server_error() {
                     warn!(error = %ErrorChain(e), "metadata fetch failed");
