@@ -21,7 +21,7 @@
       <span class="name">{{ card.name or card.id }}</span>
     </a>
     <span class="meta">
-      {% if card.latest %}{{ card.latest }} · {{ card.size | bytes }}{% elif gamefetch %}not published{% endif %}
+      {% if card.latest %}{{ card.latest }} · {{ card.size | bytes }}{% elif gamefetch and not remote_error %}not published{% endif %}
       {% if gamefetch %}<a href="/admin/games/{{ card.id }}/builds">Builds</a>{% endif %}
     </span>
   </li>

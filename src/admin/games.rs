@@ -146,7 +146,7 @@ pub(crate) async fn index(
     let (remote, remote_error) = if state.0.gamefetch.is_some() {
         match state.remote_games().await {
             Ok(games) => (Some(games), None),
-            Err(e) => (None, Some(e.to_string())),
+            Err(e) => (None, Some(ErrorChain(&e).to_string())),
         }
     } else {
         (None, None)
