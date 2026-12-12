@@ -4,6 +4,10 @@
 
 ### Added
 
+- Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
+  trixie-slim runtime, non-root uid 10001, volumes `/data/resources` and
+  `/data/config`, health check on `/healthz`) and `.dockerignore`. CI builds it
+  on every push and PR and pushes `v*` tags to `ghcr.io/std-games/stdgames-server`.
 - `POST /v1/data`, the versioned path of the metadata route.
 - Settings through flags with env fallbacks: `--listen` (`STDG_SERVER_LISTEN`),
   `--resources` (`STDG_SERVER_RESOURCES`) and `--lang` (`STDG_SERVER_LANG`).

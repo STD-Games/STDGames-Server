@@ -33,6 +33,30 @@ proxy such as Caddy.
 API keys are only read from the environment, never from flags. The server
 refuses to start if one is missing.
 
+## Docker
+
+```sh
+docker build -t stdgames-server .
+docker run -d -p 127.0.0.1:3000:3000 \
+  -e IGDB_ID=... -e IGDB_SECRET=... -e STEAM_KEY=... \
+  -v stdg-resources:/data/resources stdgames-server
+```
+
+Tagged releases are also on `ghcr.io/std-games/stdgames-server` (`vX.Y.Z` and
+`latest`). For a real install with HTTPS, use the `deploy/` bundle of the
+workspace (Caddy in front, nothing else published).
+
+The image runs as user `stdg` (uid 10001) and sets these defaults:
+
+| Env var | Image default | What |
+| --- | --- | --- |
+| `STDG_SERVER_LISTEN` | `0.0.0.0:3000` | Address to listen on |
+| `STDG_SERVER_RESOURCES` | `/data/resources` | CDN cache, a volume |
+| `STDG_SERVER_CONFIG_DIR` | `/data/config` | Launcher configs, a volume (read once config serving lands) |
+
+The API keys are never in the image: pass them with `-e` or an env file.
+The health check calls `GET /healthz` with busybox `wget`.
+
 ## Features
 
 - `youtube` (default): download IGDB trailers from YouTube. Build with
