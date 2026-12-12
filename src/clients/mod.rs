@@ -1,7 +1,6 @@
 //! Steam and IGDB clients, the on-disk cache and the metadata they produce.
 
-use std::path::PathBuf;
-use std::str::FromStr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -9,11 +8,14 @@ use tokio::fs;
 use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
+mod ids;
 mod igdb;
 mod steam;
 
+pub use crate::clients::ids::{ClientKind, GameId};
 use crate::clients::igdb::IgdbClient;
 use crate::clients::steam::SteamClient;
+use crate::locks::KeyedLocks;
 
 /// Total time allowed for one Steam or IGDB API call.
 const API_TIMEOUT: Duration = Duration::from_secs(15);
@@ -68,35 +70,6 @@ pub enum ClientError {
     Join(#[from] tokio::task::JoinError),
 }
 
-/// The metadata source a game id belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClientKind {
-    Igdb,
-    Steam,
-}
-
-impl ClientKind {
-    /// Directory name under the resources dir.
-    fn dir_name(self) -> &'static str {
-        match self {
-            Self::Igdb => "igdb",
-            Self::Steam => "steam",
-        }
-    }
-}
-
-impl FromStr for ClientKind {
-    type Err = ClientError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "igdb" => Ok(Self::Igdb),
-            "steam" => Ok(Self::Steam),
-            _ => Err(ClientError::UnknownClient(s.to_owned())),
-        }
-    }
-}
-
 /// One game to look up, as sent by the launcher.
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ApiClient {
@@ -104,6 +77,20 @@ pub struct ApiClient {
     pub id: u32,
     /// The client name: `steam` or `igdb` (case-insensitive).
     pub client: String,
+}
+
+impl ApiClient {
+    /// Parses the client name.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::UnknownClient`] if it's neither `steam` nor `igdb`.
+    pub fn game_id(&self) -> Result<GameId, ClientError> {
+        Ok(GameId {
+            client: self.client.parse()?,
+            id: self.id,
+        })
+    }
 }
 
 /// A remote file to save under the resources dir.
@@ -270,12 +257,17 @@ impl Credentials {
 }
 
 /// The Steam and IGDB clients plus the resources dir they cache into.
+///
+/// Every method takes `&self`: share it in an `Arc`. Different games are
+/// fetched in parallel; concurrent requests for the same game fetch it once.
 #[derive(Debug)]
 pub struct ApiClients {
     resources_path: PathBuf,
     downloads: reqwest::Client,
     igdb: IgdbClient,
     steam: SteamClient,
+    /// Held while a game is fetched from its API and cached.
+    fetching: KeyedLocks<GameId>,
 }
 
 impl ApiClients {
@@ -305,46 +297,64 @@ impl ApiClients {
             downloads,
             igdb: IgdbClient::new(api.clone(), credentials.igdb_id, credentials.igdb_secret),
             steam: SteamClient::new(api, credentials.steam_key, languages),
+            fetching: KeyedLocks::new(),
         })
     }
 
     /// Returns a game's metadata: from `<resources>/<client>/<id>/data.json` if
     /// cached, else from the API, downloading its assets and writing the cache.
     pub async fn fetch_game_metadata(
-        &mut self,
-        api: &ApiClient,
+        &self,
+        game: GameId,
         lang: &str,
     ) -> Result<GameMetadata, ClientError> {
-        let kind: ClientKind = api.client.parse()?;
         let game_dir = self
             .resources_path
-            .join(kind.dir_name())
-            .join(api.id.to_string());
-        info!("fetching metadata for {} (id {})", api.client, api.id);
-
+            .join(game.client.as_str())
+            .join(game.id.to_string());
         let data_json_path = game_dir.join("data.json");
-        if fs::try_exists(&data_json_path).await? {
-            debug!(
-                "loaded metadata from cache for {} (id {})",
-                api.client, api.id
-            );
-            let data = fs::read_to_string(&data_json_path).await?;
-            return Ok(serde_json::from_str(&data)?);
+        info!("fetching metadata for {game}");
+
+        if let Some(metadata) = read_cache(&data_json_path).await? {
+            debug!("loaded metadata from cache for {game}");
+            return Ok(metadata);
+        }
+        let _fetching = self.fetching.lock(game).await;
+        // Another request may have cached it while we waited for the lock.
+        if let Some(metadata) = read_cache(&data_json_path).await? {
+            debug!("loaded metadata from cache for {game} after waiting");
+            return Ok(metadata);
         }
 
-        debug!(
-            "fetching metadata from API for {} (id {})",
-            api.client, api.id
-        );
-        let (metadata, assets) = match kind {
-            ClientKind::Igdb => self.igdb.fetch_metadata(&game_dir, api.id).await?,
-            ClientKind::Steam => self.steam.fetch_metadata(&game_dir, api.id, lang).await?,
+        debug!("fetching metadata from API for {game}");
+        let (metadata, assets) = match game.client {
+            ClientKind::Igdb => self.igdb.fetch_metadata(&game_dir, game.id).await?,
+            ClientKind::Steam => self.steam.fetch_metadata(&game_dir, game.id, lang).await?,
         };
         assets.download_all(&self.downloads).await?;
         fs::create_dir_all(&game_dir).await?;
-        fs::write(&data_json_path, serde_json::to_string_pretty(&metadata)?).await?;
+        write_atomic(&data_json_path, &serde_json::to_vec_pretty(&metadata)?).await?;
         Ok(metadata)
     }
+}
+
+/// Reads a cached `data.json`; `None` if there is none.
+async fn read_cache(path: &Path) -> Result<Option<GameMetadata>, ClientError> {
+    match fs::read(path).await {
+        Ok(data) => Ok(Some(serde_json::from_slice(&data)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Writes `path` through a temp file and a rename, so readers that don't take
+/// the game's lock never see a half-written file.
+async fn write_atomic(path: &Path, contents: &[u8]) -> Result<(), ClientError> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    fs::write(&tmp, contents).await?;
+    fs::rename(&tmp, path).await?;
+    Ok(())
 }
 
 /// Displays an error with its whole `source()` chain, for logs.

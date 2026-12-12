@@ -31,20 +31,20 @@ use axum::Router;
 use axum::extract::State;
 use axum::response::Json;
 use axum::routing::post;
-use tokio::sync::Mutex;
+use tokio::task::JoinSet;
 use tower_http::cors::{Any, CorsLayer};
 use tower_http::services::ServeDir;
 use tracing::{info, warn};
 
 pub mod clients;
+mod locks;
 
 use crate::clients::{ApiClient, ApiClients, ErrorChain, GameMetadata};
 
 /// Shared state of the HTTP handlers.
 #[derive(Debug, Clone)]
 pub struct AppState {
-    // TODO(PLAN.md phase 2): lock per (client, id), not around every request's I/O.
-    clients: Arc<Mutex<ApiClients>>,
+    clients: Arc<ApiClients>,
     lang: Arc<str>,
 }
 
@@ -52,7 +52,7 @@ impl AppState {
     /// Wraps the clients; `lang` is the language of the returned texts.
     pub fn new(clients: ApiClients, lang: impl Into<Arc<str>>) -> Self {
         Self {
-            clients: Arc::new(Mutex::new(clients)),
+            clients: Arc::new(clients),
             lang: lang.into(),
         }
     }
@@ -79,27 +79,45 @@ pub fn router(state: AppState, resources: &Path) -> Router {
 }
 
 /// Returns the metadata of each requested game, keyed like the request.
-/// Games that fail are logged and left out.
+/// Games are fetched in parallel; those that fail are logged and left out.
 async fn data(
     State(state): State<AppState>,
     Json(body): Json<HashMap<String, ApiClient>>,
 ) -> Json<HashMap<String, GameMetadata>> {
     info!("data request for {} games", body.len());
 
-    let mut metadata = HashMap::new();
+    // Dropping the set (client gone) aborts the fetches; the cache stays
+    // consistent since `data.json` is written last, in one rename.
+    let mut tasks = JoinSet::new();
     for (name, client) in body {
-        let mut clients = state.clients.lock().await;
-        match clients.fetch_game_metadata(&client, &state.lang).await {
-            Ok(data) => {
+        let state = state.clone();
+        tasks.spawn(async move {
+            let fetched = match client.game_id() {
+                Ok(game) => state.clients.fetch_game_metadata(game, &state.lang).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = &fetched {
+                warn!(
+                    game = %name,
+                    client = %client.client,
+                    id = client.id,
+                    error = %ErrorChain(e),
+                    "metadata fetch failed"
+                );
+            }
+            (name, fetched.ok())
+        });
+    }
+
+    let mut metadata = HashMap::new();
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((name, Some(data))) => {
                 metadata.insert(name, data);
             }
-            Err(e) => warn!(
-                game = %name,
-                client = %client.client,
-                id = client.id,
-                error = %ErrorChain(&e),
-                "metadata fetch failed"
-            ),
+            // Already logged by the task.
+            Ok((_, None)) => {}
+            Err(e) => warn!(error = %ErrorChain(&e), "metadata task failed"),
         }
     }
     Json(metadata)
