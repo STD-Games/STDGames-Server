@@ -5,6 +5,8 @@ The launcher asks for the games it shows; the server fetches their names,
 descriptions and images from Steam or IGDB, keeps a copy on disk, and serves
 the images itself.
 
+- **One route:** `GET /v1/metadata/steam/413150` returns a game's texts and
+  the `/cdn/` URLs of its images.
 - **Fetched once:** each game is cached as `resources/<client>/<id>/data.json`
   with its images next to it. Later requests never call Steam or IGDB.
 - **Plain files:** the cache is a folder you can back up, inspect or delete.
@@ -16,6 +18,9 @@ export IGDB_ID=... IGDB_SECRET=... STEAM_KEY=...
 cargo run --release -- --listen 0.0.0.0:3000 --resources ./resources --lang french
 ```
 
+Then `curl localhost:3000/v1/metadata/steam/413150` returns Stardew Valley, and
+`curl localhost:3000/healthz` answers `ok`.
+
 The server speaks plain HTTP. On the internet, put it behind a TLS reverse
 proxy such as Caddy.
 
@@ -25,7 +30,7 @@ proxy such as Caddy.
 | --- | --- | --- | --- |
 | `--listen` | `STDG_SERVER_LISTEN` | `0.0.0.0:3000` | Address to listen on |
 | `--resources` | `STDG_SERVER_RESOURCES` | `resources` | Cache dir, served at `/cdn/` |
-| `--lang` | `STDG_SERVER_LANG` | `french` | Steam language of the texts (English is the fallback) |
+| `--lang` | `STDG_SERVER_LANG` | `french` | Default Steam language of the texts (English is the fallback) |
 | | `IGDB_ID`, `IGDB_SECRET` | required | Twitch app credentials for IGDB |
 | | `STEAM_KEY` | required | Steam Web API key |
 | | `RUST_LOG` | `info` | Log filter |

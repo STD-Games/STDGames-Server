@@ -4,6 +4,14 @@
 
 ### Added
 
+- `GET /v1/metadata/<client>/<id>?lang=<lang>`: one game, with images and
+  movies as `/cdn/` URLs. JSON errors: `400` for a bad client, id or lang,
+  `404` for a game Steam or IGDB doesn't know, `502` for upstream failures.
+  A Steam game asked in another language than `--lang` is cached as
+  `data.<lang>.json`.
+- `GET /healthz`, answering `ok`, for container health checks.
+- Steam games also download `header.jpg` (`header` in both routes; left out of
+  `POST /v1/data` answers when absent, so old caches answer the same).
 - `POST /v1/data`, the versioned path of the metadata route.
 - Settings through flags with env fallbacks: `--listen` (`STDG_SERVER_LISTEN`),
   `--resources` (`STDG_SERVER_RESOURCES`) and `--lang` (`STDG_SERVER_LANG`).
@@ -21,6 +29,13 @@
 
 ### Changed
 
+- Requests no longer wait for each other: a lock per game replaces the global
+  lock held across network calls, so different games are fetched in parallel
+  (also within one `POST /v1/data`) and concurrent requests for the same game
+  fetch it once. `data.json` is written through a rename, never half-written.
+- An expired IGDB token is renewed once when IGDB answers `401`, instead of
+  failing every IGDB request until a restart.
+- `--lang` must be letters only; anything else stops the server at startup.
 - The binary is now `stdgames-server` (was `server`).
 - A missing `IGDB_ID`, `IGDB_SECRET` or `STEAM_KEY` stops the server at startup
   with an error naming every missing variable, instead of a panic.
@@ -36,5 +51,6 @@
 
 ### Deprecated
 
-- `POST /api/data`: use `POST /v1/data`. The old path will be removed once the
-  launcher has moved.
+- `POST /api/data`: use `GET /v1/metadata/...`. The old path will be removed
+  once the launcher has moved.
+- `POST /v1/data` is legacy: new launchers use `GET /v1/metadata/...`.

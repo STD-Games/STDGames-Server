@@ -1,8 +1,9 @@
 //! Metadata and CDN server for the `STDGames` launcher.
 //!
-//! The launcher posts the games it shows; the server fetches their metadata
-//! from Steam or IGDB, downloads the images into a resources dir, caches the
-//! result as `data.json` and serves the files under `/cdn/`.
+//! The launcher asks for the games it shows (`GET /v1/metadata/<client>/<id>`);
+//! the server fetches their metadata from Steam or IGDB, downloads the images
+//! into a resources dir, caches the result as `data.json` and serves the files
+//! under `/cdn/`.
 //!
 //! # Example
 //!
