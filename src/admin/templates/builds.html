@@ -21,10 +21,11 @@
 {% endif %}
 
 <h2>Upload a build</h2>
-<form id="upload" method="post" action="/admin/games/{{ id }}/uploads" data-game="{{ id }}">
+{# No action: without JavaScript the files must never be posted here. #}
+<form id="upload" data-game="{{ id }}" data-ticket="/admin/games/{{ id }}/uploads">
   <label>Version <input name="version" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
   <label>Folder <input type="file" name="folder" webkitdirectory multiple required></label>
-  <button type="submit">Upload</button>
+  <button type="submit" disabled>Upload</button>
   <p class="note" id="upload-resume" hidden></p>
   <progress id="upload-progress" max="1" value="0" hidden></progress>
   <p id="upload-status" role="status"></p>

@@ -20,6 +20,7 @@
     var progress = document.getElementById("upload-progress");
     var resume = document.getElementById("upload-resume");
     var button = form.querySelector("button");
+    button.disabled = false;
 
     function say(text) { status.textContent = text; }
 
@@ -56,7 +57,7 @@
       if (s && s.version === version) {
         return s;
       }
-      var response = await fetch(form.action, {
+      var response = await fetch(form.getAttribute("data-ticket"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
