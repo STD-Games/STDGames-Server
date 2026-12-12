@@ -28,7 +28,7 @@ struct Args {
     /// Steam language of the returned texts (English is the fallback).
     #[arg(long, env = "STDG_SERVER_LANG", default_value = "french")]
     lang: Lang,
-    /// Launcher configs to serve under `/v1/config/` (`games/`, `defaults/`,
+    /// Launcher configs to serve under `/v1/config/` (`games/`, `clients/`, `defaults/`,
     /// `emulators/`), rescanned every 2 s. Without it, those routes answer 404.
     #[arg(long, env = "STDG_SERVER_CONFIG_DIR")]
     config_dir: Option<PathBuf>,

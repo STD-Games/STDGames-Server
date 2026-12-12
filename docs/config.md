@@ -20,6 +20,8 @@ config/
 │   └── runners/
 │       ├── linux.toml
 │       └── windows.toml
+├── clients/
+│   └── mgba.toml            # Steam, Epic, emulator clients
 ├── emulators/
 │   └── mgba.toml
 └── games/
@@ -29,7 +31,7 @@ config/
 ```
 
 [`examples/config/`](../examples/config) is a working example: the launcher's
-defaults, two games and one emulator. Its `defaults/global.toml` sets
+defaults, two games, the clients and one emulator. Its `defaults/global.toml` sets
 `[download] server = "https://games.example.org/fetch"` and a
 `[storage.remote]` sshfs block for `games.example.org`, port 2222, user `std`;
 replace them with your own hosts.
@@ -39,12 +41,13 @@ replace them with your own hosts.
 | Dir | Files |
 | --- | --- |
 | `games/` | every file, in any subdir. Game configs name other files relative to their own dir: `[metadata]` images, `[[settings]]` preset files of any type |
+| `clients/` | every file, in any subdir: client configs (Steam, Epic, emulators) and the files they name |
 | `defaults/` | `*.toml`, in any subdir |
 | `emulators/` | `*.toml`, in any subdir (the launcher reads `emulators/*.toml`) |
 
 Anything else is never listed, and so never served:
 
-- files outside these three dirs (a `clients/` dir, notes at the root, ...);
+- files outside these four dirs (notes at the root, ...);
 - hidden files and dirs (`.git/`, `.repo.toml`);
 - editor and download leftovers: `name~`, `#name#`, `*.swp`, `*.swo`,
   `*.swx`, `*.tmp`, `*.temp`, `*.part`, `*.partial`, `*.crdownload`;

@@ -5,7 +5,7 @@
 ### Added
 
 - `--config-dir` (`STDG_SERVER_CONFIG_DIR`): serves the launcher's configs
-  (`games/`, `defaults/`, `emulators/`) with `GET /v1/config/index` (path,
+  (`games/`, `clients/`, `defaults/`, `emulators/`) with `GET /v1/config/index` (path,
   SHA-256 and size of each file, plus a `generation`) and
   `GET /v1/config/files/<path>` (`ETag` = SHA-256, `304` on `If-None-Match`).
   Only indexed files are served; `..`, absolute paths, `\` and empty segments

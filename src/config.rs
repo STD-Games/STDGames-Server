@@ -38,7 +38,12 @@ pub const RELOAD_EVERY: Duration = Duration::from_secs(2);
 
 /// Top-level dirs of the config dir, and whether every file in them is
 /// listed (`true`) or only `*.toml` (`false`).
-const ROOTS: [(&str, bool); 3] = [("games", true), ("defaults", false), ("emulators", false)];
+const ROOTS: [(&str, bool); 4] = [
+    ("games", true),
+    ("clients", true),
+    ("defaults", false),
+    ("emulators", false),
+];
 
 /// An error reading the config dir.
 #[derive(Debug, Error)]
