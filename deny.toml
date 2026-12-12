@@ -1,0 +1,51 @@
+# cargo-deny configuration: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+    # fast-float, via rusty_ytdl -> boa_engine. No fixed release exists. It is
+    # only built with the optional `youtube` feature, which parses YouTube's
+    # player JS, never client input. Drop this when rusty_ytdl moves off it.
+    { id = "RUSTSEC-2025-0003", reason = "only via the optional youtube feature; no fix upstream" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    # Permissive. Needed by rustls (ring, untrusted, rustls-webpki), which
+    # replaces OpenSSL here, and by scraper/ego-tree (youtube feature).
+    "ISC",
+    # Permissive. The Mozilla root certificates in webpki-roots (rustls).
+    "CDLA-Permissive-2.0",
+]
+# MPL-2.0 is file-level copyleft: fine to link unmodified. Allowed only for the
+# HTML parser crates rusty_ytdl pulls in (optional `youtube` feature).
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
