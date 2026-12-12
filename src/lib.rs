@@ -24,8 +24,8 @@
 //!
 //! - `youtube` (default): download IGDB trailers (hosted on `YouTube`) with
 //!   `rusty_ytdl`. Without it, IGDB games list no movies.
-//! - `admin` (default): the web admin panel under `/admin` ([`admin`]),
-//!   enabled at run time with [`AppState::with_admin`].
+//! - `admin` (default): the web admin panel under `/admin` (module
+//!   `admin`), enabled at run time with `AppState::with_admin`.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -116,7 +116,7 @@ impl AppState {
 /// - `GET /cdn/<path>`: files under `resources`.
 /// - `GET /healthz`: `ok`, for container health checks.
 /// - `/admin/...`: the admin panel, when the state has one
-///   ([`AppState::with_admin`]). The public routes above allow any CORS
+///   (`AppState::with_admin`). The public routes above allow any CORS
 ///   origin; the panel sends no CORS header at all.
 pub fn router(state: AppState, resources: &Path) -> Router {
     let cors = CorsLayer::new()
