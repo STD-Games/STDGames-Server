@@ -4,6 +4,19 @@
 
 ### Added
 
+- `--config-dir` (`STDG_SERVER_CONFIG_DIR`): serves the launcher's configs
+  (`games/`, `defaults/`, `emulators/`) with `GET /v1/config/index` (path,
+  SHA-256 and size of each file, plus a `generation`) and
+  `GET /v1/config/files/<path>` (`ETag` = SHA-256, `304` on `If-None-Match`).
+  Only indexed files are served; `..`, absolute paths, `\` and empty segments
+  get `400`; hidden, temp and escaping-symlink files are never listed. The dir
+  is rescanned every 2 s, so edits need no restart. Without it, both routes
+  answer `404`. See `docs/config.md`.
+- `examples/config/`: an example config dir, whose `defaults/global.toml`
+  names the game server (`[download] server`) and the sshfs storage
+  (`[storage.remote]`).
+- Graceful shutdown on Ctrl-C and `SIGTERM`.
+
 - `GET /v1/metadata/<client>/<id>?lang=<lang>`: one game, with images and
   movies as `/cdn/` URLs. JSON errors: `400` for a bad client, id or lang,
   `404` for a game Steam or IGDB doesn't know, `502` for upstream failures.

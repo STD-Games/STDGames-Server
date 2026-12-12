@@ -10,16 +10,21 @@ the images itself.
 - **Fetched once:** each game is cached as `resources/<client>/<id>/data.json`
   with its images next to it. Later requests never call Steam or IGDB.
 - **Plain files:** the cache is a folder you can back up, inspect or delete.
+- **Launcher configs:** with `--config-dir`, it also serves the game configs,
+  defaults and emulator manifests the launcher syncs at startup
+  (`GET /v1/config/index`), reloaded on edit with no restart.
 
 ## Quick start
 
 ```sh
 export IGDB_ID=... IGDB_SECRET=... STEAM_KEY=...
-cargo run --release -- --listen 0.0.0.0:3000 --resources ./resources --lang french
+cargo run --release -- --listen 0.0.0.0:3000 --resources ./resources --lang french \
+    --config-dir examples/config
 ```
 
 Then `curl localhost:3000/v1/metadata/steam/413150` returns Stardew Valley, and
-`curl localhost:3000/healthz` answers `ok`.
+`curl localhost:3000/healthz` answers `ok`. `curl localhost:3000/v1/config/index`
+lists the example configs.
 
 The server speaks plain HTTP. On the internet, put it behind a TLS reverse
 proxy such as Caddy.
@@ -31,6 +36,7 @@ proxy such as Caddy.
 | `--listen` | `STDG_SERVER_LISTEN` | `0.0.0.0:3000` | Address to listen on |
 | `--resources` | `STDG_SERVER_RESOURCES` | `resources` | Cache dir, served at `/cdn/` |
 | `--lang` | `STDG_SERVER_LANG` | `french` | Default Steam language of the texts (English is the fallback) |
+| `--config-dir` | `STDG_SERVER_CONFIG_DIR` | none | Launcher configs served at `/v1/config/` ([details](docs/config.md)); unset = those routes answer 404 |
 | | `IGDB_ID`, `IGDB_SECRET` | required | Twitch app credentials for IGDB |
 | | `STEAM_KEY` | required | Steam Web API key |
 | | `RUST_LOG` | `info` | Log filter |
@@ -46,5 +52,6 @@ refuses to start if one is missing.
 ## Docs
 
 - [HTTP API](docs/api.md)
+- [Serving launcher configs](docs/config.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
