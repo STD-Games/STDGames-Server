@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn plain_relative_paths_pass() {
         assert_eq!(check_path("games/repo.toml"), Ok(()));
-        assert_eq!(check_path("defaults/runners/linux.toml"), Ok(()));
+        assert_eq!(check_path("defaults/runners/native-linux.toml"), Ok(()));
         assert_eq!(check_path("games/a..b.toml"), Ok(()));
     }
 
