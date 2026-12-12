@@ -53,8 +53,27 @@ struct Screenshot {
 struct Movie {
     name: String,
     thumbnail: String,
+    /// HLS stream: what Steam serves trailers as now.
+    hls_h264: Option<String>,
+    /// DASH stream.
+    dash_h264: Option<String>,
+    /// Single files, from before Steam moved to streams.
     mp4: Option<HashMap<String, String>>,
     webm: Option<HashMap<String, String>>,
+}
+
+impl Movie {
+    /// The trailer's best URL: the HLS stream, else DASH, else a single file.
+    fn stream(&self) -> Option<String> {
+        let file = |urls: &Option<HashMap<String, String>>| {
+            urls.as_ref().and_then(|urls| urls.get("max")).cloned()
+        };
+        self.hls_h264
+            .clone()
+            .or_else(|| self.dash_h264.clone())
+            .or_else(|| file(&self.mp4))
+            .or_else(|| file(&self.webm))
+    }
 }
 
 #[derive(Deserialize)]
@@ -219,29 +238,18 @@ fn build_metadata(
         })
         .collect();
 
-    let movie_list = media.movies.as_deref().unwrap_or_default();
-    let movies: Vec<usize> = movie_list
+    // Trailers are streamed from Steam, not cached: Steam only serves them
+    // as HLS/DASH streams now, which are many files each.
+    let movie_list: Vec<(&Movie, String)> = media
+        .movies
         .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            let mp4 = m.mp4.as_ref().and_then(|urls| urls.get("max"));
-            let (url, ext) = match mp4 {
-                Some(url) => (url.clone(), "mp4"),
-                None => (
-                    m.webm
-                        .as_ref()
-                        .and_then(|urls| urls.get("max"))
-                        .cloned()
-                        .unwrap_or_default(),
-                    "webm",
-                ),
-            };
-            assets.add_asset(url, game_dir.join(format!("movie_{i}.{ext}")))
-        })
+        .flatten()
+        .filter_map(|m| Some((m, m.stream()?)))
         .collect();
+    let movie_streams: Vec<String> = movie_list.iter().map(|(_, url)| url.clone()).collect();
     let movies_thumbnails: Vec<usize> = movie_list
         .iter()
-        .map(|m| {
+        .map(|(m, _)| {
             assets.add_asset(
                 m.thumbnail.clone(),
                 game_dir.join(format!("movie_thumbnail_{}.jpg", m.name.replace(' ', "_"))),
@@ -267,7 +275,8 @@ fn build_metadata(
         description: text.detailed_description.clone(),
         short_description: text.short_description.clone(),
         screenshots: non_empty(screenshots),
-        movies: non_empty(movies),
+        movies: None,
+        movie_streams: non_empty(movie_streams),
         movies_thumbnails: non_empty(movies_thumbnails),
         tags: non_empty(tags),
         assets: assets.asset_paths(),
@@ -325,8 +334,16 @@ mod tests {
         assert_eq!(meta.cover, Some(3));
         assert_eq!(meta.header, Some(4));
         assert_eq!(meta.screenshots, Some(vec![5, 6]));
-        assert_eq!(meta.movies, Some(vec![7]));
-        assert_eq!(meta.movies_thumbnails, Some(vec![8]));
+        // Trailers are streamed, never downloaded.
+        assert_eq!(meta.movies, None);
+        assert_eq!(
+            meta.movie_streams,
+            Some(vec![
+                "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
+                    .to_owned()
+            ])
+        );
+        assert_eq!(meta.movies_thumbnails, Some(vec![7]));
         assert_eq!(
             meta.assets,
             vec![
@@ -337,7 +354,6 @@ mod tests {
                 "resources/steam/413150/header.jpg",
                 "resources/steam/413150/screenshot_0.jpg",
                 "resources/steam/413150/screenshot_1.jpg",
-                "resources/steam/413150/movie_0.mp4",
                 "resources/steam/413150/movie_thumbnail_Stardew_Valley_Trailer.jpg",
             ]
         );
@@ -349,10 +365,19 @@ mod tests {
             assets.assets[4].url,
             "https://cdn.akamai.steamstatic.com/steam/apps/413150/header.jpg"
         );
-        assert_eq!(
-            assets.assets[7].url,
-            "http://video.akamai.steamstatic.com/store_trailers/256660296/movie_max.mp4"
-        );
+    }
+
+    #[test]
+    fn prefers_the_hls_stream() {
+        let movie: Movie = serde_json::from_str(
+            r#"{"name": "T", "thumbnail": "t.jpg",
+                "dash_h264": "https://v/dash.mpd", "hls_h264": "https://v/hls.m3u8",
+                "mp4": {"max": "https://v/m.mp4"}}"#,
+        )
+        .unwrap();
+        assert_eq!(movie.stream().as_deref(), Some("https://v/hls.m3u8"));
+        let movie: Movie = serde_json::from_str(r#"{"name": "T", "thumbnail": "t.jpg"}"#).unwrap();
+        assert_eq!(movie.stream(), None);
     }
 
     #[test]

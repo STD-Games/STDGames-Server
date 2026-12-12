@@ -87,6 +87,7 @@ fn resources() -> tempfile::TempDir {
     .unwrap();
     std::fs::write(game.join("logo.png"), b"png bytes").unwrap();
     std::fs::write(game.join("movie_thumbnail_Launch Trailer.jpg"), b"thumb").unwrap();
+    std::fs::write(game.join("movie_0.mp4"), b"movie").unwrap();
     let igdb = dir.path().join("igdb/1942");
     std::fs::create_dir_all(&igdb).unwrap();
     std::fs::write(igdb.join("data.json"), cached_igdb().to_string()).unwrap();

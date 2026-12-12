@@ -45,7 +45,8 @@ pub struct RemoteMetadata {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct RemoteMovie {
-    /// The video (`.mp4` or `.webm`).
+    /// The video: a `/cdn/` file (`.mp4` or `.webm`), or the absolute URL of
+    /// a stream (Steam's HLS `.m3u8`).
     pub url: String,
     /// Its thumbnail, if the source has one (Steam does, IGDB doesn't).
     pub thumbnail: Option<String>,
@@ -65,18 +66,29 @@ impl RemoteMetadata {
                 .collect()
         };
         let thumbnails = metadata.movies_thumbnails.as_deref().unwrap_or_default();
-        let movies = metadata
-            .movies
-            .iter()
-            .flatten()
-            .enumerate()
-            .filter_map(|(n, &i)| {
-                Some(RemoteMovie {
-                    url: url(i)?,
-                    thumbnail: thumbnails.get(n).and_then(|&t| url(t)),
+        let thumbnail = |n: usize| thumbnails.get(n).and_then(|&t| url(t));
+        let movies = match &metadata.movie_streams {
+            Some(streams) => streams
+                .iter()
+                .enumerate()
+                .map(|(n, stream)| RemoteMovie {
+                    url: stream.clone(),
+                    thumbnail: thumbnail(n),
                 })
-            })
-            .collect();
+                .collect(),
+            None => metadata
+                .movies
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(n, &i)| {
+                    Some(RemoteMovie {
+                        url: url(i)?,
+                        thumbnail: thumbnail(n),
+                    })
+                })
+                .collect(),
+        };
 
         Self {
             icon: metadata.icon.and_then(url),
@@ -198,6 +210,7 @@ mod tests {
             short_description: Some("short".to_owned()),
             screenshots: Some(vec![4, 9]),
             movies: Some(vec![5, 6]),
+            movie_streams: None,
             movies_thumbnails: Some(vec![7]),
             tags: None,
             assets: assets(&[
@@ -233,6 +246,43 @@ mod tests {
                 },
                 RemoteMovie {
                     url: cdn("movie_1.webm"),
+                    thumbnail: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn streams_pass_through() {
+        let metadata = GameMetadata {
+            store_pages: None,
+            name: None,
+            icon: None,
+            logo: None,
+            hero: None,
+            cover: None,
+            header: None,
+            description: None,
+            short_description: None,
+            screenshots: None,
+            movies: None,
+            movie_streams: Some(vec![
+                "https://v/a.m3u8".to_owned(),
+                "https://v/b.m3u8".to_owned(),
+            ]),
+            movies_thumbnails: Some(vec![0]),
+            tags: None,
+            assets: assets(&["r/steam/413150/movie_thumbnail_A.jpg"]),
+        };
+        assert_eq!(
+            RemoteMetadata::new(STARDEW, metadata).movies,
+            vec![
+                RemoteMovie {
+                    url: "https://v/a.m3u8".to_owned(),
+                    thumbnail: Some("/cdn/steam/413150/movie_thumbnail_A.jpg".to_owned()),
+                },
+                RemoteMovie {
+                    url: "https://v/b.m3u8".to_owned(),
                     thumbnail: None,
                 },
             ]

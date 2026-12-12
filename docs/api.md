@@ -43,7 +43,7 @@ curl http://localhost:3000/v1/metadata/steam/413150?lang=english
   "screenshots": ["/cdn/steam/413150/screenshot_0.jpg"],
   "movies": [
     {
-      "url": "/cdn/steam/413150/movie_0.mp4",
+      "url": "https://video.akamai.steamstatic.com/store_trailers/413150/.../hls_264_master.m3u8",
       "thumbnail": "/cdn/steam/413150/movie_thumbnail_Stardew_Valley_Trailer.jpg"
     }
   ]
@@ -52,7 +52,10 @@ curl http://localhost:3000/v1/metadata/steam/413150?lang=english
 
 Every field is always present. Single images are `null` when missing, lists
 are empty. Image and movie values are URL paths relative to the server root,
-already percent-encoded: prefix them with the server address. IGDB games have
+already percent-encoded: prefix them with the server address. Steam trailers
+are the exception: Steam only serves them as streams now, so their `url` is
+the absolute URL of Steam's HLS stream (`.m3u8`), not cached by the server.
+IGDB games have
 no icon, logo, header or movie thumbnails (`thumbnail` is `null`); their
 `movies` are YouTube trailers, only present when the server is built with the
 `youtube` feature. Games cached before the server knew `header` have it `null`.
@@ -164,7 +167,7 @@ gets `422` (or `400`/`415`). Games are fetched in parallel, in the server's
     "description": "<p>...</p>",
     "short_description": "...",
     "screenshots": [4, 5],
-    "movies": [6],
+    "movie_streams": ["https://video.akamai.steamstatic.com/.../hls_264_master.m3u8"],
     "movies_thumbnails": [7],
     "tags": ["Indie", "RPG"],
     "assets": [
@@ -176,8 +179,11 @@ gets `422` (or `400`/`415`). Games are fetched in parallel, in the server's
 }
 ```
 
-Every field but `assets` may be `null`; `header` is left out when there is
-none. The image and movie fields are
+Every field but `assets` may be `null`; `header` and `movie_streams` are left
+out when there is none. `movie_streams` are Steam's trailer streams (absolute
+URLs, not cached), in place of `movies`; `movies_thumbnails` follow their
+order. A Steam cache whose `movies` files are missing (written before trailers
+were streamed) is fetched again. The other image and movie fields are
 indices into `assets`. Each asset is the file's path on the server, starting
 with the `--resources` dir; drop that first part and prefix `/cdn/` to fetch it
 (`resources/steam/413150/logo.png` → `/cdn/steam/413150/logo.png`).

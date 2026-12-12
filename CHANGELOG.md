@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Steam trailers: Steam serves them only as HLS/DASH streams now, so the
+  server cached no trailer and answered `404` for each. Trailers are now the
+  absolute URL of Steam's HLS stream (`movie_streams` in `data.json`); caches
+  missing their trailer files are fetched again.
+
 ### Added
 
 - Admin panel at `/admin/` (cargo feature `admin`, on by default; see

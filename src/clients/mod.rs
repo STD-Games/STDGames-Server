@@ -199,6 +199,10 @@ pub struct GameMetadata {
     pub screenshots: Option<Vec<usize>>,
     /// Trailers.
     pub movies: Option<Vec<usize>>,
+    /// Trailers streamed from their source (absolute URLs, not cached), in
+    /// place of `movies`; their thumbnails are `movies_thumbnails`, in order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movie_streams: Option<Vec<String>>,
     /// Trailer thumbnails.
     pub movies_thumbnails: Option<Vec<usize>>,
     /// Genres.
@@ -336,13 +340,17 @@ impl ApiClients {
         let data_json_path = game_dir.join(self.cache_file_name(game.client, lang));
         info!("fetching metadata for {game} in {lang}");
 
-        if let Some(metadata) = read_cache(&data_json_path).await? {
+        if let Some(metadata) = read_cache(&data_json_path).await?
+            && !stale(game, &game_dir, &metadata)
+        {
             debug!("loaded metadata from cache for {game}");
             return Ok(metadata);
         }
         let _fetching = self.fetching.lock(game).await;
         // Another request may have cached it while we waited for the lock.
-        if let Some(metadata) = read_cache(&data_json_path).await? {
+        if let Some(metadata) = read_cache(&data_json_path).await?
+            && !stale(game, &game_dir, &metadata)
+        {
             debug!("loaded metadata from cache for {game} after waiting");
             return Ok(metadata);
         }
@@ -364,6 +372,20 @@ impl ApiClients {
             ClientKind::Steam | ClientKind::Igdb => "data.json".to_owned(),
         }
     }
+}
+
+/// A Steam cache from before trailers were streamed: its trailer files were
+/// never downloaded (Steam serves no single files any more), so it is fetched
+/// again.
+fn stale(game: GameId, game_dir: &Path, metadata: &GameMetadata) -> bool {
+    game.client == ClientKind::Steam
+        && metadata.movies.iter().flatten().any(|&i| {
+            metadata
+                .assets
+                .get(i)
+                .and_then(|path| Path::new(path).file_name())
+                .is_none_or(|file| !game_dir.join(file).is_file())
+        })
 }
 
 /// Reads a cached `data.json`; `None` if there is none.
@@ -398,5 +420,53 @@ impl std::fmt::Display for ErrorChain<'_> {
             source = err.source();
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steam(movies: Option<Vec<usize>>, assets: &[&str]) -> GameMetadata {
+        GameMetadata {
+            store_pages: None,
+            name: None,
+            icon: None,
+            logo: None,
+            hero: None,
+            cover: None,
+            header: None,
+            description: None,
+            short_description: None,
+            screenshots: None,
+            movies,
+            movie_streams: None,
+            movies_thumbnails: None,
+            tags: None,
+            assets: assets.iter().map(|&a| a.to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_cache_missing_its_trailer_files_is_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let game: GameId = GameId {
+            client: ClientKind::Steam,
+            id: 1,
+        };
+        assert!(!stale(game, dir.path(), &steam(None, &[])));
+        let cached = steam(Some(vec![0]), &["old/root/movie_0.webm"]);
+        assert!(stale(game, dir.path(), &cached));
+        std::fs::write(dir.path().join("movie_0.webm"), b"").unwrap();
+        assert!(!stale(game, dir.path(), &cached));
+        let igdb = GameId {
+            client: ClientKind::Igdb,
+            id: 1,
+        };
+        assert!(!stale(
+            igdb,
+            dir.path(),
+            &steam(Some(vec![0]), &["x/gone.mp4"])
+        ));
     }
 }

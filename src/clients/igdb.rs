@@ -278,6 +278,7 @@ fn build_metadata(game_dir: &Path, data: IgdbGameInfos) -> (GameMetadata, GameAs
         short_description: None,
         screenshots,
         movies,
+        movie_streams: None,
         movies_thumbnails: None,
         tags: data
             .genres
