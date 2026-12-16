@@ -18,7 +18,7 @@ config/
 ├── defaults/
 │   ├── global.toml          # [download] server, [storage.remote] sshfs, ...
 │   └── runners/
-│       ├── native-linux.toml
+│       ├── linux.toml
 │       └── windows.toml
 ├── clients/
 │   └── mgba.toml            # Steam, Epic, emulator clients

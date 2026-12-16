@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Example configs: the target and runner `native-linux` are now `linux`, as in
+  the launcher.
+
 ### Removed
 
 - The admin panel's Tokens page: gamefetch has no download tokens any more, it

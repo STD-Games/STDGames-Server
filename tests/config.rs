@@ -39,7 +39,7 @@ fn config_dir() -> tempfile::TempDir {
     write(root, "games/art/repo-cover.jpg", b"jpeg bytes");
     write(root, "games/settings/repo/rx6500/SettingsData.es3", b"{}");
     write(root, "defaults/global.toml", b"[env]\n");
-    write(root, "defaults/runners/native-linux.toml", b"# linux\n");
+    write(root, "defaults/runners/linux.toml", b"# linux\n");
     write(root, "emulators/mgba.toml", b"id = \"mgba\"\n");
     write(root, "clients/steam.toml", b"id = \"steam\"\n");
     // Left out: outside the roots, not TOML where only TOML counts, hidden, temp.
@@ -106,7 +106,7 @@ async fn index_lists_config_files_sorted_with_hashes() {
             "files": [
                 entry("clients/steam.toml", b"id = \"steam\"\n"),
                 entry("defaults/global.toml", b"[env]\n"),
-                entry("defaults/runners/native-linux.toml", b"# linux\n"),
+                entry("defaults/runners/linux.toml", b"# linux\n"),
                 entry("emulators/mgba.toml", b"id = \"mgba\"\n"),
                 entry("games/art/repo-cover.jpg", b"jpeg bytes"),
                 entry("games/repo.toml", b"app_id = \"3241660\"\n"),
@@ -131,7 +131,7 @@ async fn example_config_tree_is_served() {
             "clients/retroarch.toml",
             "clients/steam.toml",
             "defaults/global.toml",
-            "defaults/runners/native-linux.toml",
+            "defaults/runners/linux.toml",
             "defaults/runners/windows.toml",
             "emulators/mgba.toml",
             "games/repo.toml",
