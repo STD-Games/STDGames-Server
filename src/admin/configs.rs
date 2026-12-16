@@ -37,14 +37,14 @@ fn validate(text: &str) -> Result<(), SyntaxError> {
 }
 
 /// The game id of `games/<id>.toml`, for links to its pages.
-fn game_of(path: &str) -> Option<&str> {
+pub(crate) fn game_of(path: &str) -> Option<&str> {
     path.strip_prefix("games/")?
         .strip_suffix(".toml")
         .filter(|id| !id.contains('/'))
 }
 
 /// Where the editor of `path` lives.
-fn editor_url(path: &str) -> String {
+pub(crate) fn editor_url(path: &str) -> String {
     match game_of(path) {
         Some(id) => format!("/admin/games/{id}"),
         None => format!("/admin/edit?path={}", super::urlencode(path)),

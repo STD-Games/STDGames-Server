@@ -21,6 +21,9 @@
 
 ### Added
 
+- Admin panel: a Packages page (`/admin/packages`) with the packages on
+  gamefetch, the configs using each, and those a config needs but nobody
+  published. Protons are refused as browser uploads, which would break them.
 - Admin panel at `/admin/` (cargo feature `admin`, on by default; see
   `docs/admin.md`): games grid with covers and gamefetch versions, a TOML
   editor (CodeMirror) for `games/`, `defaults/`, `emulators/` and `clients/`

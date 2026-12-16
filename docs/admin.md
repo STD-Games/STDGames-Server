@@ -6,7 +6,8 @@
   TOML, with a history and a restore button;
 - edit the other launcher configs (`defaults/`, `emulators/`, `clients/`);
 - upload a game build from the browser straight to gamefetch, publish it,
-  and drop old versions.
+  and drop old versions;
+- manage the packages games share (Proton, a Steam API emulator).
 
 It is built in by default (cargo feature `admin`). It needs `--config-dir`,
 and it stays off (every `/admin` URL answers `404`) until an admin account
@@ -30,7 +31,7 @@ exists.
    Changes apply to a running server at once: no restart.
 3. Open `https://SERVER_DOMAIN/admin/` and log in.
 
-For the Builds pages, also set the gamefetch settings below, with
+For the Builds and Packages pages, also set the gamefetch settings below, with
 the same admin key as gamefetch's `GAMEFETCH_ADMIN_KEY` (`gamefetch admin-key`
 prints a fresh one). Without them, those pages are hidden. gamefetch must set
 `GAMEFETCH_ADMIN_ORIGIN=https://SERVER_DOMAIN` so browsers may upload to it.
@@ -79,6 +80,18 @@ prints a fresh one). Without them, those pages are hidden. gamefetch must set
     there with rsync) and a version. The job's state refreshes every 2 s;
   - **Old versions**: GC, keeping the last N versions of every game;
   - delete an import folder.
+- **Packages** (`/admin/packages`): what is on gamefetch besides games, and
+  every package a config names (`${package.NAME}`, or `[download] preload`),
+  with its latest version and the configs using it.
+  - One that a config needs but is not published shows in red. A name with
+    `${game.id}` is looked up for each game that has the mode and does not set
+    that layer param itself. Names using other variables are not checked.
+  - "New package" opens the Builds page of a new name. It is listed once
+    published, or once a config names it. Don't make it a game: launchers
+    would list it.
+  - `proton` and `proton-*` can't be uploaded from the browser, which drops
+    symlinks and executable bits: copy the folder into the import dir with
+    `rsync -a` (the Builds page shows the command), then publish it there.
 
 ## Security model
 

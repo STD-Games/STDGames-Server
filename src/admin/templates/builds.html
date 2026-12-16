@@ -3,7 +3,7 @@
 {% block head %}<script src="/admin/assets/upload.js?v={{ v }}" defer></script>{% endblock %}
 {% block main %}
 <h1>Builds of {{ id }}</h1>
-<p><a href="/admin/games/{{ id }}">Edit games/{{ id }}.toml</a></p>
+{% if page == "games" %}<p><a href="/admin/games/{{ id }}">Edit games/{{ id }}.toml</a></p>{% else %}<p><a href="/admin/packages">All packages</a></p>{% endif %}
 {% if job %}{% include "job.html" %}{% endif %}
 
 <h2>Versions</h2>
@@ -21,6 +21,11 @@
 {% endif %}
 
 <h2>Upload a build</h2>
+{% if not uploadable %}
+<p>Not from the browser: it would drop Proton's links and executable bits. Copy the folder into the games host's import dir, then publish it below:</p>
+<pre>rsync -a --rsync-path="sudo rsync" --chown=10001:10001 GE-Proton9-23/ GAMES_HOST:IMPORT_DIR/{{ id }}/</pre>
+<p class="note">IMPORT_DIR is <code>STDG_GAMES_DIR</code> in the games host's .env; 10001 is gamefetch's user in Docker.</p>
+{% else %}
 {# No action: without JavaScript the files must never be posted here. #}
 <form id="upload" data-game="{{ id }}" data-ticket="/admin/games/{{ id }}/uploads">
   <label>Version <input name="version" pattern="[A-Za-z0-9._\-]{1,64}" required></label>
@@ -31,6 +36,7 @@
   <p id="upload-status" role="status"></p>
   <noscript><p class="error">Uploading needs JavaScript. Without it, copy the folder into the games host's import dir (rsync), then publish it below.</p></noscript>
 </form>
+{% endif %}
 
 <h2>Publish an import</h2>
 {% if imports %}

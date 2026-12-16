@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Packages · STDGames admin{% endblock %}
+{% block main %}
+<h1>Packages</h1>
+<p class="note">Files games share, such as Proton. A config uses one with <code>{% raw %}${package.NAME}{% endraw %}</code>; launchers install it with the game.</p>
+{% if missing %}<p class="error">Not published, but a config needs {{ "it" if missing | length == 1 else "them" }}: {{ missing | join(", ") }}. Game modes using {{ "it" if missing | length == 1 else "them" }} won't start.</p>{% endif %}
+{% if failed %}<p class="error">Not valid TOML, so not checked: {{ failed | join(", ") }}</p>{% endif %}
+{% if rows %}
+<table>
+  <thead><tr><th>Package</th><th>Version</th><th>Size</th><th>Used by</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.id }}</td>
+    {% if r.latest is none %}<td class="error">not published</td><td></td>{% else %}<td>{{ r.latest }}</td><td>{{ r.size | bytes }}</td>{% endif %}
+    <td>{% for u in r.used_by %}<a href="{{ u.url }}">{{ u.path }}</a>{% if not loop.last %}, {% endif %}{% else %}<span class="note">no config</span>{% endfor %}</td>
+    <td><a href="/admin/games/{{ r.id }}/builds">Builds</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>No package yet.</p>
+{% endif %}
+<h2>New package</h2>
+<form method="get" action="/admin/packages/open" class="inline">
+  <label>Name <input name="id" placeholder="proton-ge9.23" pattern="[a-z0-9_\-][a-z0-9._\-]*" maxlength="64" required></label>
+  <button type="submit">Add its first build</button>
+</form>
+{% endblock %}

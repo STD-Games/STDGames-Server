@@ -1,4 +1,4 @@
-//! A game's builds on gamefetch: versions, browser upload, publish, GC.
+//! A game's or package's builds on gamefetch: versions, browser upload, publish, GC.
 
 use axum::Form;
 use axum::extract::{Path as UrlPath, Query, State};
@@ -12,6 +12,7 @@ use tracing::info;
 use crate::admin::auth::Admin;
 use crate::admin::gamefetch::{Collected, Job, Publish, check_version};
 use crate::admin::games::check_game;
+use crate::admin::packages::{is_game, uploadable};
 use crate::admin::{AdminError, AdminState};
 
 /// Checks an import folder name as the contract does: no `/`, `\` or
@@ -60,7 +61,7 @@ struct ImportRow {
     name: String,
     size: u64,
     files: u64,
-    /// Named `<game>-...`: probably this game's.
+    /// Named `<game>` or `<game>-...`: probably this game's.
     mine: bool,
 }
 
@@ -104,7 +105,7 @@ async fn render_page(
         .await?
         .into_iter()
         .map(|i| ImportRow {
-            mine: i.name.starts_with(&prefix),
+            mine: i.name == id || i.name.starts_with(&prefix),
             name: i.name,
             size: i.size,
             files: i.files,
@@ -120,7 +121,8 @@ async fn render_page(
             imports,
             job,
             gc,
-            page => "games",
+            uploadable => uploadable(id),
+            page => if is_game(state, id) { "games" } else { "packages" },
         },
     )
 }
@@ -159,6 +161,11 @@ pub(crate) async fn start_upload(
 ) -> Result<Json<serde_json::Value>, AdminError> {
     check_game(&id)?;
     check_version_form(&form.version)?;
+    if !uploadable(&id) {
+        return Err(AdminError::BadRequest(
+            "a browser upload would break a Proton: copy it with rsync, then publish it".to_owned(),
+        ));
+    }
     let gamefetch = state.gamefetch()?;
     let ticket = gamefetch.ticket(&id, &form.version)?;
     info!(

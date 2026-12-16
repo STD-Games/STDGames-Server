@@ -49,6 +49,7 @@ pub mod csrf;
 pub mod gamefetch;
 mod games;
 mod history;
+mod packages;
 
 use crate::admin::auth::{Admin, Credentials, Users, UsersError};
 use crate::admin::gamefetch::{Gamefetch, GamefetchError, RemoteGame};
@@ -337,6 +338,7 @@ fn templates() -> Result<Environment<'static>, minijinja::Error> {
         ("editor.html", include_str!("templates/editor.html")),
         ("configs.html", include_str!("templates/configs.html")),
         ("builds.html", include_str!("templates/builds.html")),
+        ("packages.html", include_str!("templates/packages.html")),
         ("job.html", include_str!("templates/job.html")),
     ] {
         env.add_template(name, source)?;
@@ -408,6 +410,8 @@ pub fn router(state: AdminState) -> Router {
         .route("/admin/jobs/{id}", get(builds::job))
         .route("/admin/gc", post(builds::gc))
         .route("/admin/imports/{name}/delete", post(builds::delete_import))
+        .route("/admin/packages", get(packages::page))
+        .route("/admin/packages/open", get(packages::open))
         .route("/admin/configs", get(configs::tree))
         .route("/admin/edit", get(configs::edit))
         .route("/admin/save", post(configs::save))

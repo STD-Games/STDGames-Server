@@ -73,6 +73,10 @@ async fn mock_gamefetch() -> (String, MockState) {
                         {"version": "1.0", "manifest": "aa", "published": 1_700_000_000u64, "size": 1024},
                         {"version": "1.1", "manifest": "bb", "published": 1_700_000_100u64, "size": 3 * 1024 * 1024}
                     ]
+                }, {
+                    "game": "proton-ge9.23",
+                    "latest": "cc",
+                    "versions": [{"version": "9-23", "manifest": "cc", "published": 1_700_000_000u64, "size": 2048}]
                 }]))
                 .into_response()
             }),
@@ -130,11 +134,24 @@ struct Panel {
 
 impl Panel {
     async fn new(with_gamefetch: bool, with_account: bool) -> Self {
+        Self::with_configs(with_gamefetch, with_account, &[]).await
+    }
+
+    async fn with_configs(
+        with_gamefetch: bool,
+        with_account: bool,
+        configs: &[(&str, &str)],
+    ) -> Self {
         let config = tempfile::tempdir().unwrap();
         fs::create_dir_all(config.path().join("games")).unwrap();
         fs::create_dir_all(config.path().join("defaults")).unwrap();
         fs::write(config.path().join("games/repo.toml"), REPO).unwrap();
         fs::write(config.path().join("defaults/global.toml"), "[env]\n").unwrap();
+        for (path, text) in configs {
+            let path = config.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
         let history = tempfile::tempdir().unwrap();
         let admin = tempfile::tempdir().unwrap();
         if with_account {
@@ -757,4 +774,63 @@ async fn builds_page_lists_versions_and_publishes() {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(body.contains("hx-trigger=\"every 2s\""), "{body}");
     assert!(!body.contains("<html"));
+}
+
+#[tokio::test]
+async fn packages_page_shows_what_configs_need() {
+    let runner = "layers = [{ id = \"proton\", params = { proton_path = \"${package.proton-ge9.23}\" } }]\n\
+                  [modes.emu]\nlayers = [{ id = \"emu\", params = { lib = \"${package.emu}/a.dll\" } }]\n";
+    let panel = Panel::with_configs(true, true, &[("defaults/runners/windows.toml", runner)]).await;
+    let cookie = panel.login().await;
+    let (response, body) = panel.get("/admin/packages", Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body.contains("<td>9-23</td><td>2.0 KiB</td>"), "{body}");
+    assert!(
+        body.contains("edit?path=defaults%2Frunners%2Fwindows.toml"),
+        "{body}"
+    );
+    assert!(body.contains("a config needs it: emu."), "{body}");
+    assert!(!body.contains("/admin/games/repo/builds"), "{body}");
+
+    let (response, _) = panel
+        .get("/admin/packages/open?id=emu", Some(&cookie))
+        .await;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/admin/games/emu/builds");
+    for bad in ["repo", "A%2Fb"] {
+        let (response, _) = panel
+            .get(&format!("/admin/packages/open?id={bad}"), Some(&cookie))
+            .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn packages_are_hidden_without_gamefetch() {
+    let panel = Panel::new(false, true).await;
+    let cookie = panel.login().await;
+    let (response, _) = panel.get("/admin/packages", Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let (_, body) = panel.get("/admin/", Some(&cookie)).await;
+    assert!(!body.contains("/admin/packages"), "{body}");
+}
+
+#[tokio::test]
+async fn a_proton_is_not_uploaded_from_the_browser() {
+    let panel = Panel::new(true, true).await;
+    let cookie = panel.login().await;
+    let builds = "/admin/games/proton-ge9.23/builds";
+    let (response, body) = panel.get(builds, Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(body.contains("rsync -a"), "{body}");
+    assert!(!body.contains("id=\"upload\""), "{body}");
+    assert!(!body.contains("Edit games/"), "{body}");
+    let (response, _) = panel
+        .post(
+            "/admin/games/proton-ge9.23/uploads",
+            Some(&cookie),
+            &[("version", "9-23")],
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
