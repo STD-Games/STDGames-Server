@@ -52,8 +52,8 @@ struct AdminArgs {
     /// Default: `config-history` next to the config dir.
     #[arg(long, env = "STDG_HISTORY_DIR")]
     history_dir: Option<PathBuf>,
-    /// gamefetch's base URL (`https://dl.example.org`), for the Builds and
-    /// Tokens pages. Without it (and the key), those pages are hidden.
+    /// gamefetch's base URL (`https://dl.example.org`), for the Builds
+    /// pages. Without it (and the key), those pages are hidden.
     #[arg(long, env = "STDG_GAMEFETCH_URL")]
     gamefetch_url: Option<String>,
     /// gamefetch's admin key (`GAMEFETCH_ADMIN_KEY` there). Prefer the env var.
@@ -183,10 +183,8 @@ async fn with_admin(state: AppState, args: &Args) -> anyhow::Result<AppState> {
             }
             settings = settings.with_gamefetch(gamefetch);
         }
-        (None, None) => info!("no gamefetch URL and admin key: Builds and Tokens pages hidden"),
-        _ => warn!(
-            "set both STDG_GAMEFETCH_URL and STDG_GAMEFETCH_ADMIN_KEY: Builds and Tokens pages hidden"
-        ),
+        (None, None) => info!("no gamefetch URL and admin key: Builds pages hidden"),
+        _ => warn!("set both STDG_GAMEFETCH_URL and STDG_GAMEFETCH_ADMIN_KEY: Builds pages hidden"),
     }
     let accounts = Users::new(&admin.admin_dir)
         .names()

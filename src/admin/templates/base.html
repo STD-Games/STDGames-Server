@@ -16,7 +16,6 @@
     <strong>STDGames</strong>
     <a href="/admin/"{% if page == "games" %} aria-current="page"{% endif %}>Games</a>
     <a href="/admin/configs"{% if page == "configs" %} aria-current="page"{% endif %}>Configs</a>
-    {% if gamefetch %}<a href="/admin/tokens"{% if page == "tokens" %} aria-current="page"{% endif %}>Tokens</a>{% endif %}
   </nav>
   <form method="post" action="/admin/logout" class="logout">
     <span>{{ admin }}</span>

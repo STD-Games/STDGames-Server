@@ -6,8 +6,7 @@
   TOML, with a history and a restore button;
 - edit the other launcher configs (`defaults/`, `emulators/`, `clients/`);
 - upload a game build from the browser straight to gamefetch, publish it,
-  and drop old versions;
-- add and remove gamefetch download tokens.
+  and drop old versions.
 
 It is built in by default (cargo feature `admin`). It needs `--config-dir`,
 and it stays off (every `/admin` URL answers `404`) until an admin account
@@ -31,7 +30,7 @@ exists.
    Changes apply to a running server at once: no restart.
 3. Open `https://SERVER_DOMAIN/admin/` and log in.
 
-For the Builds and Tokens pages, also set the gamefetch settings below, with
+For the Builds pages, also set the gamefetch settings below, with
 the same admin key as gamefetch's `GAMEFETCH_ADMIN_KEY` (`gamefetch admin-key`
 prints a fresh one). Without them, those pages are hidden. gamefetch must set
 `GAMEFETCH_ADMIN_ORIGIN=https://SERVER_DOMAIN` so browsers may upload to it.
@@ -80,8 +79,6 @@ prints a fresh one). Without them, those pages are hidden. gamefetch must set
     there with rsync) and a version. The job's state refreshes every 2 s;
   - **Old versions**: GC, keeping the last N versions of every game;
   - delete an import folder.
-- **Tokens** (`/admin/tokens`): the download tokens and their games. A new
-  token is shown once, on the page that creates it.
 
 ## Security model
 
@@ -119,6 +116,6 @@ prints a fresh one). Without them, those pages are hidden. gamefetch must set
   `emulators/` can be edited; hidden and temp names, `..`, absolute paths
   and symlinks are refused.
 - **Audit log**: every change is logged at `info` as
-  `admin=<name> action=<login|save|create|delete|restore|upload|publish|gc|delete-import|add-token|remove-token> target=<path or id>`.
+  `admin=<name> action=<login|save|create|delete|restore|upload|publish|gc|delete-import> target=<path or id>`.
 - **Optional**: restrict `/admin*` to some IPs in Caddy (`remote_ip`
   matcher), see the `deploy/` bundle.

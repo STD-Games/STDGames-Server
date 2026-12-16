@@ -60,6 +60,4 @@ textarea.editor, form.editor textarea { width: 100%; font-family: ui-monospace, 
 .job.done { border-color: var(--ok); }
 .job.failed { border-color: var(--error); }
 .job p { margin: .3rem 0 0; }
-.created { background: var(--panel); padding: .6rem .8rem; border-left: 4px solid var(--ok); border-radius: 6px; }
-input.token { width: 100%; font-family: ui-monospace, monospace; }
 progress { width: 100%; }

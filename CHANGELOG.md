@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Removed
+
+- The admin panel's Tokens page: gamefetch has no download tokens any more, it
+  checks the players' IP addresses (`GAMEFETCH_ALLOWED_IP`).
+
 ### Fixed
 
 - Steam trailers: Steam serves them only as HLS/DASH streams now, so the
@@ -17,7 +22,7 @@
   with validation, `409` on concurrent edits, and a history of the last 20
   versions with restore; build upload straight from the browser to gamefetch
   (signed 24 h tickets, 8 MiB chunks, resumable), publish from gamefetch's
-  import dir, GC; download tokens. Login with Argon2id accounts in
+  import dir, GC. Login with Argon2id accounts in
   `<admin dir>/users.toml`, in-memory sessions (`Secure`, `HttpOnly`,
   `SameSite=Strict`, 8 h idle), 5 logins a minute per IP, same-origin check on
   every change, strict CSP, audit log. Off (`404`) while there is no account.

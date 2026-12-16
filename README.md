@@ -13,8 +13,8 @@ the images itself.
 - **Launcher configs:** with `--config-dir`, it also serves the game configs,
   defaults and emulator manifests the launcher syncs at startup
   (`GET /v1/config/index`), reloaded on edit with no restart.
-- **Admin panel:** `/admin/` edits those configs in the browser, uploads and
-  publishes builds to gamefetch, and manages download tokens
+- **Admin panel:** `/admin/` edits those configs in the browser, and uploads
+  and publishes builds to gamefetch
   ([docs/admin.md](docs/admin.md)). Create an account first with
   `stdgames-server admin add --name <name>`.
 
@@ -43,7 +43,7 @@ proxy such as Caddy.
 | `--config-dir` | `STDG_SERVER_CONFIG_DIR` | none | Launcher configs served at `/v1/config/` ([details](docs/config.md)); unset = those routes answer 404 |
 | `--admin-dir` | `STDG_ADMIN_DIR` | `admin` | Admin panel accounts ([details](docs/admin.md)); the panel is off while there is none |
 | `--history-dir` | `STDG_HISTORY_DIR` | `config-history` next to the config dir | Previous versions of configs edited in the panel |
-| `--gamefetch-url` | `STDG_GAMEFETCH_URL` | none | gamefetch's base URL, for the panel's Builds and Tokens pages |
+| `--gamefetch-url` | `STDG_GAMEFETCH_URL` | none | gamefetch's base URL, for the panel's Builds pages |
 | `--gamefetch-admin-key` | `STDG_GAMEFETCH_ADMIN_KEY` | none | gamefetch's admin key; never logged |
 | `--gamefetch-ca` | `STDG_GAMEFETCH_CA` | none | Extra PEM CA to trust for gamefetch |
 | | `IGDB_ID`, `IGDB_SECRET` | required | Twitch app credentials for IGDB |

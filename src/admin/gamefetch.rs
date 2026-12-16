@@ -162,15 +162,6 @@ pub struct Collected {
     pub bytes: u64,
 }
 
-/// A download token's owner and games, from `GET /admin/v1/tokens`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Token {
-    /// Its name.
-    pub name: String,
-    /// The games it may download (`*` = all).
-    pub games: Vec<String>,
-}
-
 /// What a publish asks for.
 #[derive(Debug, Clone, Serialize)]
 pub struct Publish<'a> {
@@ -343,45 +334,6 @@ impl Gamefetch {
             .await
     }
 
-    /// `GET /admin/v1/tokens`.
-    ///
-    /// # Errors
-    ///
-    /// On network errors or an error status.
-    pub async fn tokens(&self) -> Result<Vec<Token>, GamefetchError> {
-        self.call(Method::GET, &["tokens"], None).await
-    }
-
-    /// `POST /admin/v1/tokens`; returns the new token, shown only once.
-    ///
-    /// # Errors
-    ///
-    /// On network errors or an error status (`409` if the name exists).
-    pub async fn add_token(&self, name: &str, games: &[String]) -> Result<String, GamefetchError> {
-        #[derive(Deserialize)]
-        struct Created {
-            token: String,
-        }
-        let created: Created = self
-            .call(
-                Method::POST,
-                &["tokens"],
-                Some(json!({ "name": name, "games": games })),
-            )
-            .await?;
-        Ok(created.token)
-    }
-
-    /// `DELETE /admin/v1/tokens/{name}`.
-    ///
-    /// # Errors
-    ///
-    /// On network errors or an error status (`404` if unknown).
-    pub async fn remove_token(&self, name: &str) -> Result<(), GamefetchError> {
-        self.call_empty(Method::DELETE, &["tokens", name], None)
-            .await
-    }
-
     /// `base/segments...`, each segment percent-encoded.
     fn url(&self, segments: &[&str]) -> Url {
         let mut url = self.base.clone();
@@ -522,8 +474,8 @@ mod tests {
         let g = Gamefetch::new("https://dl.example.org/fetch/", &"k".repeat(32), None).unwrap();
         assert_eq!(g.origin(), "https://dl.example.org");
         assert_eq!(
-            g.url(&["admin", "v1", "tokens", "a b/c"]).as_str(),
-            "https://dl.example.org/fetch/admin/v1/tokens/a%20b%2Fc"
+            g.url(&["admin", "v1", "imports", "a b/c"]).as_str(),
+            "https://dl.example.org/fetch/admin/v1/imports/a%20b%2Fc"
         );
         assert_eq!(
             g.upload_url("ab"),

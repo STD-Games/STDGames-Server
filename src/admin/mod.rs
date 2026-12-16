@@ -2,7 +2,7 @@
 //!
 //! Server-rendered pages ([`minijinja`] templates, `htmx` and `CodeMirror`
 //! vendored under `assets/`) to edit the launcher configs, upload and publish
-//! builds to gamefetch, and manage its download tokens. See `docs/admin.md`.
+//! builds to gamefetch. See `docs/admin.md`.
 //!
 //! - Accounts live in `<admin dir>/users.toml` ([`auth::Users`]), managed with
 //!   `stdgames-server admin` ([`cli`]). With no account, `/admin` is `404`.
@@ -49,7 +49,6 @@ pub mod csrf;
 pub mod gamefetch;
 mod games;
 mod history;
-mod tokens;
 
 use crate::admin::auth::{Admin, Credentials, Users, UsersError};
 use crate::admin::gamefetch::{Gamefetch, GamefetchError, RemoteGame};
@@ -74,7 +73,7 @@ pub struct AdminSettings {
     /// Previous versions of edited configs; `None` = `config-history` next
     /// to the config dir.
     pub history_dir: Option<PathBuf>,
-    /// gamefetch's admin API; `None` hides the Builds and Tokens pages.
+    /// gamefetch's admin API; `None` hides the Builds pages.
     pub gamefetch: Option<GamefetchSettings>,
 }
 
@@ -311,7 +310,7 @@ impl AdminState {
     }
 
     /// Renders a page; every page gets `admin` and `gamefetch` (whether
-    /// Builds and Tokens exist).
+    /// Builds exist).
     fn render(&self, admin: &Admin, name: &str, ctx: Value) -> Result<Html<String>, AdminError> {
         let ctx = context! {
             admin => admin.name(),
@@ -339,7 +338,6 @@ fn templates() -> Result<Environment<'static>, minijinja::Error> {
         ("configs.html", include_str!("templates/configs.html")),
         ("builds.html", include_str!("templates/builds.html")),
         ("job.html", include_str!("templates/job.html")),
-        ("tokens.html", include_str!("templates/tokens.html")),
     ] {
         env.add_template(name, source)?;
     }
@@ -416,8 +414,6 @@ pub fn router(state: AdminState) -> Router {
         .route("/admin/new", post(configs::create))
         .route("/admin/delete", post(configs::delete))
         .route("/admin/restore", post(configs::restore))
-        .route("/admin/tokens", get(tokens::page).post(tokens::add))
-        .route("/admin/tokens/{name}/delete", post(tokens::remove))
         .route("/admin/logout", post(logout))
         .route_layer(from_fn(require_login));
     let login = Router::new()

@@ -3,7 +3,6 @@
 
 #![cfg(feature = "admin")]
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,7 +12,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,7 +36,6 @@ fn sha(bytes: &[u8]) -> String {
 /// The mock gamefetch's state.
 #[derive(Debug, Default)]
 struct Mock {
-    tokens: BTreeMap<String, Vec<String>>,
     published: Vec<Value>,
 }
 
@@ -113,68 +111,11 @@ async fn mock_gamefetch() -> (String, MockState) {
                 .into_response()
             }),
         )
-        .route("/admin/v1/tokens", get(list_tokens).post(add_token))
-        .route("/admin/v1/tokens/{name}", delete(remove_token))
         .with_state(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (url, state)
-}
-
-async fn list_tokens(State(s): State<MockState>, headers: HeaderMap) -> Response {
-    if !authorized(&headers) {
-        return unauthorized();
-    }
-    let tokens: Vec<Value> = s
-        .lock()
-        .unwrap()
-        .tokens
-        .iter()
-        .map(|(name, games)| json!({"name": name, "games": games}))
-        .collect();
-    axum::Json(tokens).into_response()
-}
-
-async fn add_token(
-    State(s): State<MockState>,
-    headers: HeaderMap,
-    body: axum::Json<Value>,
-) -> Response {
-    if !authorized(&headers) {
-        return unauthorized();
-    }
-    let name = body["name"].as_str().unwrap().to_owned();
-    let games = serde_json::from_value(body["games"].clone()).unwrap();
-    let mut s = s.lock().unwrap();
-    if s.tokens.contains_key(&name) {
-        return (StatusCode::CONFLICT, axum::Json(json!({"error": "exists"}))).into_response();
-    }
-    s.tokens.insert(name, games);
-    (
-        StatusCode::CREATED,
-        axum::Json(json!({"token": "stdg_secret123"})),
-    )
-        .into_response()
-}
-
-async fn remove_token(
-    State(s): State<MockState>,
-    headers: HeaderMap,
-    UrlPath(name): UrlPath<String>,
-) -> Response {
-    if !authorized(&headers) {
-        return unauthorized();
-    }
-    if s.lock().unwrap().tokens.remove(&name).is_some() {
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({"error": "unknown"})),
-        )
-            .into_response()
-    }
 }
 
 /// A config dir, an admin dir with `alice`, and the panel's router.
@@ -706,15 +647,11 @@ async fn only_config_files_are_editable() {
 }
 
 #[tokio::test]
-async fn builds_and_tokens_are_hidden_without_gamefetch() {
+async fn builds_are_hidden_without_gamefetch() {
     let panel = Panel::new(false, true).await;
     let cookie = panel.login().await;
-    for uri in ["/admin/tokens", "/admin/games/repo/builds"] {
-        let (response, _) = panel.get(uri, Some(&cookie)).await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
-    }
-    let (_, body) = panel.get("/admin/", Some(&cookie)).await;
-    assert!(!body.contains("/admin/tokens"));
+    let (response, _) = panel.get("/admin/games/repo/builds", Some(&cookie)).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -820,43 +757,4 @@ async fn builds_page_lists_versions_and_publishes() {
     assert_eq!(response.status(), StatusCode::OK);
     assert!(body.contains("hx-trigger=\"every 2s\""), "{body}");
     assert!(!body.contains("<html"));
-}
-
-#[tokio::test]
-async fn tokens_are_shown_once_and_removed() {
-    let panel = Panel::new(true, true).await;
-    let cookie = panel.login().await;
-    let (response, body) = panel
-        .post(
-            "/admin/tokens",
-            Some(&cookie),
-            &[("name", "alice-pc"), ("games", "repo"), ("games", "*")],
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(body.contains("stdg_secret123"));
-    let mock = &panel.gamefetch.as_ref().unwrap().1;
-    assert_eq!(
-        mock.lock().unwrap().tokens["alice-pc"],
-        ["repo".to_owned(), "*".to_owned()]
-    );
-    let (_, body) = panel.get("/admin/tokens", Some(&cookie)).await;
-    assert!(body.contains("alice-pc"));
-    assert!(!body.contains("stdg_secret123"));
-
-    let (response, body) = panel
-        .post(
-            "/admin/tokens",
-            Some(&cookie),
-            &[("name", "alice-pc"), ("games", "*")],
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert!(body.contains("already exists"));
-
-    let (response, _) = panel
-        .post("/admin/tokens/alice-pc/delete", Some(&cookie), &[])
-        .await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert!(mock.lock().unwrap().tokens.is_empty());
 }
