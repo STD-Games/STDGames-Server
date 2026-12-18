@@ -62,9 +62,10 @@ docker run -d -p 127.0.0.1:3000:3000 \
   -v stdg-resources:/data/resources stdgames-server
 ```
 
-Tagged releases are also on `ghcr.io/std-games/stdgames-server` (`vX.Y.Z` and
-`latest`). For a real install with HTTPS, use the `deploy/` bundle of the
-workspace (Caddy in front, nothing else published).
+CI publishes the image to `ghcr.io/std-games/stdgames-server`: `latest` and
+`sha-<commit>` on every push to `master`, `vX.Y.Z` on a `v*` tag. For a real
+install with HTTPS, use the `deploy/` bundle of the workspace (Caddy in front,
+nothing else published).
 
 The image runs as user `stdg` (uid 10001) and sets these defaults:
 

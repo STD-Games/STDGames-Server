@@ -47,7 +47,8 @@
 - Docker image: multi-stage `Dockerfile` (Rust 1.100.0 builder, Debian
   trixie-slim runtime, non-root uid 10001, volumes `/data/resources` and
   `/data/config`, health check on `/healthz`) and `.dockerignore`. CI builds it
-  on every push and PR and pushes `v*` tags to `ghcr.io/std-games/stdgames-server`.
+  on every push and PR, and publishes it to `ghcr.io/std-games/stdgames-server`:
+  `latest` and `sha-<commit>` on every push to `master`, `vX.Y.Z` on a `v*` tag.
 - `--config-dir` (`STDG_SERVER_CONFIG_DIR`): serves the launcher's configs
   (`games/`, `clients/`, `defaults/`, `emulators/`) with `GET /v1/config/index` (path,
   SHA-256 and size of each file, plus a `generation`) and

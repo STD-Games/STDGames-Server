@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Runs of one branch are queued, so `latest` is always the newest commit.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -52,9 +57,10 @@ jobs:
           cargo deny check
           cargo machete
 
-  # Builds the image on every PR and push; a `v*` tag also pushes it to GHCR.
+  # Builds the image on every PR and push. A push to master or a `v*` tag
+  # also publishes it to GHCR.
   docker:
-    # A tag is only pushed once the checks pass.
+    # Nothing is published unless the checks pass.
     needs: check
     runs-on: ubuntu-24.04
     permissions:
@@ -69,26 +75,28 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # vX.Y.Z and latest on a tag; nothing is pushed otherwise.
+      # master: latest and sha-<commit>. A tag: vX.Y.Z.
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/std-games/stdgames-server
           tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,enable={{is_default_branch}}
             type=semver,pattern=v{{version}}
           flavor: |
-            latest=auto
+            latest=false
 
       - uses: docker/build-push-action@v6
         with:
           context: .
-          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
